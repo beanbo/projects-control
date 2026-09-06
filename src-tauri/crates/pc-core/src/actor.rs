@@ -591,8 +591,43 @@ impl ModuleActor {
     }
 
     // ---------- Log ----------
+    /// Локальный лог из манифеста: путь задан — хвост читает приложение (контракт §5),
+    /// агенту `/log` отдавать не нужно. Возвращаем всё владеющим, чтобы не держать заимствование через await.
+    fn local_log(&self, file: &str) -> Option<(std::path::PathBuf, Vec<String>, pc_tail::Encoding)> {
+        let l = self.cfg.manifest.logs.iter().find(|l| l.name == file)?;
+        if l.path.trim().is_empty() {
+            return None;
+        }
+        let enc = match l.encoding.as_deref() {
+            Some("cp1251") => pc_tail::Encoding::Cp1251,
+            Some("utf-8") => pc_tail::Encoding::Utf8,
+            _ => pc_tail::Encoding::Undecided,
+        };
+        Some((std::path::PathBuf::from(&l.path), l.filter_out.clone(), enc))
+    }
+
     async fn open_log_tail(&mut self, file: &str, before: Option<u64>) -> CmdResult<LogTailView> {
         let Some(_permit) = self.acquire(Lane::Ui).await else { return Err(CoreError::busy()) };
+        if let Some((path, filter_out, encoding)) = self.local_log(file) {
+            let t = tokio::task::spawn_blocking(move || {
+                pc_tail::read_tail(&pc_tail::TailRequest { path: &path, bytes: pc_tail::TAIL_BYTES, before, filter_out: &filter_out, encoding })
+            })
+            .await
+            .map_err(|_| CoreError::os("чтение лога прервано"))?
+            .map_err(|e| CoreError::not_found(format!("лог не прочитан: {e}")))?;
+            if before.is_none() {
+                self.open_log = Some(OpenLog { file: file.to_string(), tail_end: t.end, size: t.size });
+            }
+            return Ok(LogTailView {
+                file: file.to_string(),
+                size: t.size,
+                start: t.start,
+                end: t.end,
+                lines: t.lines,
+                encoding: encoding_view(t.encoding_used),
+                note: None,
+            });
+        }
         let raw = self.transport.log_tail(self.cx(Lane::Ui, 5000), file, before).await.map_err(map_err)?;
         let n = normalize::log_tail(&raw);
         let lines = pc_tail::parse_lines(&n.value.text, self.filter_out(file));
@@ -618,6 +653,31 @@ impl ModuleActor {
         let file = open.file.clone();
         let from = open.tail_end;
         let Some(_permit) = self.acquire(Lane::Ui).await else { return };
+        if let Some((path, filter_out, encoding)) = self.local_log(&file) {
+            let read = tokio::task::spawn_blocking(move || {
+                pc_tail::read_range(&pc_tail::RangeRequest { path: &path, from, max_bytes: pc_tail::RANGE_BYTES, filter_out: &filter_out, encoding })
+            })
+            .await;
+            let Ok(Ok(t)) = read else { return };
+            let rotated = t.size < from;
+            if t.end <= from && !rotated {
+                return; // новых строк нет
+            }
+            if let Some(o) = self.open_log.as_mut() {
+                o.tail_end = t.end;
+                o.size = t.size;
+            }
+            self.deps.sink.send(crate::view::CoreMessageBody::LogAppend {
+                id: self.id.clone(),
+                file,
+                size: t.size,
+                range: [t.start, t.end],
+                rotated,
+                encoding: encoding_view(t.encoding_used),
+                lines: t.lines,
+            });
+            return;
+        }
         // HTTP: агент отдаёт хвост; берём пересечение с tail_end.
         match self.transport.log_tail(self.cx(Lane::Ui, 5000), &file, None).await {
             Ok(raw) => {
@@ -992,6 +1052,15 @@ fn now_rfc3339_from(_i: Instant) -> String {
 
 fn uuid_like() -> String {
     format!("t{}", chrono::Utc::now().timestamp_nanos_opt().unwrap_or(0))
+}
+
+/// Кодировка для UI: пока не встретился не-ASCII байт, решение не закреплено (§3.9).
+fn encoding_view(e: pc_tail::Encoding) -> EncodingView {
+    match e {
+        pc_tail::Encoding::Utf8 => EncodingView { encoding: "utf-8".into(), locked: true },
+        pc_tail::Encoding::Cp1251 => EncodingView { encoding: "cp1251".into(), locked: true },
+        pc_tail::Encoding::Undecided => EncodingView { encoding: "ascii".into(), locked: false },
+    }
 }
 
 fn map_err(e: transport::TransportError) -> CoreError {

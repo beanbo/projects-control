@@ -62,3 +62,13 @@ export function evict(logs: Record<string, LogWindow>, keep: string): Record<str
   out[keep] = logs[keep];
   return out;
 }
+
+/** Время суток из ts строки лога: «2026-09-07 02:22:49,972» → «02:22:49» (макет показывает часы). */
+export function logTime(ts: string | null | undefined): string {
+  if (!ts) return '';
+  const m = /\d{2}:\d{2}:\d{2}/.exec(ts);
+  if (m) return m[0];
+  // Формат rtserver: 20260903.100957 → 10:09:57.
+  const c = /^\d{8}\.(\d{2})(\d{2})(\d{2})/.exec(ts);
+  return c ? c[1] + ':' + c[2] + ':' + c[3] : ts;
+}

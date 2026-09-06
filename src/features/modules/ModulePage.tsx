@@ -4,7 +4,7 @@ import type { ModuleTab } from '@/app/ui-slice';
 import type { Action, Counter, DataTable, LogLine, ModuleView, Proc, Var } from '@/bridge/ipc-types';
 import { statusColor } from './model';
 import { barHeight, parseHealth } from './health';
-import { logKey } from './log';
+import { logKey, logTime } from './log';
 import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
 import { applyHint, applyLabel, T } from '@/lib/texts';
 import { validateVar } from '@/lib/validation';
@@ -447,21 +447,27 @@ function EventsTab({ m }: { m: ModuleView }) {
   });
   return (
     <div className="events">
-      <div className="events__feed">
-        <div className="chips">
-          {(['all', 'err', 'guard', 'biz'] as EventFilter[]).map((f) => (
-            <button key={f} className={cx('chip', filter === f && 'chip--active')} onClick={() => setFilter(f)}>
-              {{ all: 'Все', err: 'Ошибки', guard: 'Сторож', biz: 'Проект' }[f]}
-            </button>
-          ))}
+      <div className="card card--rows feed">
+        <div className="card__head">
+          <span>Лента событий</span>
+          <div className="chips">
+            {(['all', 'err', 'guard', 'biz'] as EventFilter[]).map((f) => (
+              <button key={f} className={cx('chip', filter === f && 'chip--active')} onClick={() => setFilter(f)}>
+                {{ all: 'Все', err: 'Ошибки', guard: 'Сторож', biz: 'Проект' }[f]}
+              </button>
+            ))}
+          </div>
         </div>
-        <div className="feed">
+        <div className="feed__rows">
+          {events.length === 0 && <div className="feed__empty">событий нет</div>}
           {events.map((e, i) => (
             <div key={i} className="feed__row">
               <span className="feed__time">{fmtTime(e.ts)}</span>
               <span className="feed__dot" style={{ background: statusColor(e.level === 'err' ? 'err' : e.level === 'warn' ? 'suspect' : 'ok') }} />
-              <span className="feed__text">{e.text}{e.repeat > 1 ? ` ×${e.repeat}` : ''}</span>
-              <span className="feed__src">{e.src}</span>
+              <span className="feed__body">
+                <span className="feed__text">{e.text}{e.repeat > 1 ? ` ×${e.repeat}` : ''}</span>
+                <span className="feed__src">{e.src}</span>
+              </span>
             </div>
           ))}
         </div>
@@ -470,6 +476,8 @@ function EventsTab({ m }: { m: ModuleView }) {
     </div>
   );
 }
+
+const LVL_LABEL: Record<string, string> = { ok: 'INFO', note: 'NOTE', warn: 'WARN', err: 'ERR' };
 
 type LevelFilter = 'all' | 'warn' | 'err';
 function LogConsole({ m }: { m: ModuleView }) {
@@ -505,36 +513,45 @@ function LogConsole({ m }: { m: ModuleView }) {
 
   return (
     <div className="console">
-      <div className="chips">
-        {logs.map((f) => (
-          <button key={f} className={cx('chip', file === f && 'chip--active')} onClick={() => setFile(f)}>
-            {f}
-          </button>
-        ))}
-        <span className="console__spacer" />
-        {(['all', 'warn', 'err'] as LevelFilter[]).map((f) => (
-          <button key={f} className={cx('chip', lvl === f && 'chip--active')} onClick={() => setLvl(f)}>
-            {{ all: 'все', warn: 'WARN+', err: 'ERR' }[f]}
-          </button>
-        ))}
+      <div className="console__head">
+        <div className="chips">
+          {logs.map((f) => (
+            <button key={f} className={cx('chip', file === f && 'chip--active')} onClick={() => setFile(f)}>
+              {f}
+            </button>
+          ))}
+        </div>
+        <div className="chips">
+          {(['all', 'warn', 'err'] as LevelFilter[]).map((f) => (
+            <button key={f} className={cx('chip', lvl === f && 'chip--active')} onClick={() => setLvl(f)}>
+              {{ all: 'все', warn: 'WARN+', err: 'ERR' }[f]}
+            </button>
+          ))}
+        </div>
       </div>
       {win && win.gapBefore != null && <div className="console__gap">пропущено {Math.round(win.gapBefore / 1024)} КБ — лог растёт быстрее обновления</div>}
       <div className="console__body" ref={scroller}>
-        {win && win.start > 0 && (
-          <button className="linkbtn console__more" onClick={loadMore}>
-            ещё 64 КБ ↑
-          </button>
-        )}
+        {!win && <div className="console__empty">{file ? 'хвост лога не прочитан' : 'в манифесте нет файлов логов'}</div>}
         {lines.map((l, i) => (
           <div key={i} className={cx('logline', `logline--${l.level}`)}>
-            {l.ts && <span className="logline__ts">{l.ts}</span>}
+            <span className="logline__ts" title={l.ts ?? ''}>{logTime(l.ts)}</span>
+            <span className="logline__lvl">{LVL_LABEL[l.level] ?? ''}</span>
             <span className="logline__text">{l.text}{l.repeat > 1 ? ` ×${l.repeat}` : ''}</span>
           </div>
         ))}
+        {win && <div className="console__caret">▍</div>}
       </div>
       {win && (
         <div className="console__foot">
-          {count(lines.length, NOUNS.line)} · хвост 64 КБ по байтам · {win.encoding.locked ? win.encoding.encoding : 'кодировка не определена (ASCII)'} · размер {Math.round(win.size / 1048576)} МБ
+          <span className="console__footinfo">
+            {count(lines.length, NOUNS.line)} · хвост 64 КБ по байтам · {win.encoding.locked ? win.encoding.encoding : 'кодировка не определена (ASCII)'} · размер{' '}
+            {win.size >= 1048576 ? `${Math.round(win.size / 1048576)} МБ` : `${Math.max(1, Math.round(win.size / 1024))} КБ`}
+          </span>
+          {win.start > 0 && (
+            <button className="linkbtn" onClick={loadMore}>
+              ещё 64 КБ ↑
+            </button>
+          )}
         </div>
       )}
     </div>

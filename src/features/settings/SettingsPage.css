@@ -1,3 +1,8 @@
+.settings__file {
+  font-size: 12px;
+  color: var(--text-4);
+  white-space: nowrap;
+}
 .settings__notice {
   background: var(--suspect-bg);
   border: 1px solid var(--suspect);
@@ -10,136 +15,196 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 14px;
+  align-items: start;
 }
 .settings__col {
   display: flex;
   flex-direction: column;
   gap: 14px;
+  min-width: 0;
 }
-.toggle {
+
+/* Шапка карточки: название слева, моноширинная подсказка справа (макет). */
+.card__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px 10px;
+  font-weight: 600;
+}
+.card__hint {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+
+/* Строка настройки: название и пояснение слева, управление справа. */
+.srow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 9px 18px;
+  border-top: 1px solid var(--border);
+}
+.srow__text {
+  min-width: 0;
+}
+.srow__label {
+  font-size: 13px;
+}
+.srow__desc {
+  font-size: 11px;
+  color: var(--text-4);
+  margin-top: 2px;
+  line-height: 1.4;
+}
+.srow__ctl {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 10px;
-  background: none;
-  border: none;
-  color: var(--text);
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  padding: 6px 0;
-  width: 100%;
+  gap: 6px;
 }
-.toggle__knob {
+.srow--foot .srow__desc {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.srow--foot .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.srow__fixed {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-4);
+}
+
+/* Переключатель 34×20 с белым кругляшом — как в макете. */
+.sw {
   width: 34px;
-  height: 18px;
-  border-radius: 99px;
+  height: 20px;
+  border-radius: 10px;
   background: var(--bg-hover);
   border: 1px solid var(--border-2);
   position: relative;
+  padding: 0;
   flex: none;
+  cursor: pointer;
   transition: background 0.12s;
 }
-.toggle__knob::after {
-  content: '';
+.sw__knob {
   position: absolute;
   top: 1px;
   left: 1px;
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--text-3);
   transition: transform 0.12s, background 0.12s;
 }
-.toggle--on .toggle__knob {
+.sw--on {
   background: var(--accent);
   border-color: transparent;
 }
-.toggle--on .toggle__knob::after {
-  transform: translateX(16px);
-  background: var(--on-accent);
+.sw--on .sw__knob {
+  transform: translateX(14px);
+  background: #fff;
 }
-.settings__hint {
-  font-size: 12px;
-  color: var(--text-4);
-  margin: 8px 0;
-}
-.settings__fixed {
-  font-size: 12px;
-  color: var(--text-4);
-  margin-top: 6px;
-}
-.picker {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px 0;
-}
-.picker__label {
-  font-size: 13px;
-}
+
 .picker__opts {
   display: flex;
   gap: 4px;
 }
 .picker__opt {
-  background: var(--bg-hover);
-  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 9px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-3);
-  font: inherit;
-  font-size: 12px;
-  padding: 4px 10px;
-  border-radius: var(--radius-btn);
   cursor: pointer;
+}
+.picker__opt:hover {
+  background: var(--bg-hover);
 }
 .picker__opt--on {
   background: var(--accent-bg);
-  border-color: var(--accent);
   color: var(--text);
 }
-.settings__agents-head {
-  display: flex;
-  justify-content: space-between;
+
+/* Агенты: шапка столбцов капителью и строки-сетки (макет). */
+.atable__head,
+.atable__row {
+  display: grid;
+  grid-template-columns: 170px 90px minmax(0, 1fr) 170px 130px auto;
+  gap: 12px;
   align-items: center;
 }
-.atable table {
-  width: 100%;
-  border-collapse: collapse;
+.atable__head {
+  padding: 7px 18px;
+  background: var(--bg);
+  font-size: 11px;
+  color: var(--text-4);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.atable__row {
+  padding: 9px 18px;
+  border-top: 1px solid var(--border);
   font-size: 12px;
 }
-.atable th {
-  text-align: left;
-  color: var(--text-4);
+.atable__row:hover {
+  background: var(--bg-card-2);
+}
+.atable__row--err {
+  background: var(--err-bg);
+}
+.atable__name {
   font-weight: 500;
-  padding: 6px 10px;
-}
-.atable td {
-  padding: 6px 10px;
-  border-top: 1px solid var(--border);
-  vertical-align: top;
-}
-.atable__addr {
-  max-width: 320px;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.atable__via {
+  color: var(--text-3);
+}
+.atable__addr,
+.atable__statetext {
+  font-size: 11px;
+  min-width: 0;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.atable__addr {
+  color: var(--text-2);
+}
+.atable__state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 .atable__dot {
-  display: inline-block;
   width: var(--dot);
   height: var(--dot);
   border-radius: 50%;
-  margin-right: 6px;
+  flex: none;
 }
-.atable__err td {
-  background: var(--err-bg);
-}
-.atable__errtext {
-  color: var(--err);
+.atable__lints {
+  color: var(--text-4);
+  white-space: nowrap;
 }
 .atable__acts {
   display: flex;
-  gap: 10px;
+  justify-content: flex-end;
   align-items: center;
+  gap: 10px;
 }
 .atable__token {
   display: inline-flex;
@@ -154,18 +219,26 @@
   font: inherit;
   font-size: 12px;
   padding: 3px 6px;
-  width: 120px;
+  width: 110px;
 }
 .badge--warn {
-  background: var(--suspect);
-  color: var(--on-accent);
+  background: var(--suspect-bg);
+  color: var(--suspect);
   border-radius: var(--radius-badge);
   font-size: 10px;
   padding: 1px 6px;
   margin-right: 6px;
 }
+
+.settings__hint {
+  font-size: 12px;
+  color: var(--text-4);
+  padding: 0 18px 10px;
+  line-height: 1.45;
+}
 .settings__paths {
   width: 100%;
+  box-sizing: border-box;
   background: var(--bg-input);
   border: 1px solid var(--border-2);
   border-radius: var(--radius-btn);
@@ -182,8 +255,7 @@
 }
 
 /* поля настроек Claude (фича тикетов) */
-.tfield { display: flex; flex-direction: column; gap: 4px; padding: 7px 0; border-top: 1px solid var(--border); }
-.tfield:first-of-type { border-top: none; }
+.tfield { display: flex; flex-direction: column; gap: 4px; padding: 7px 18px; border-top: 1px solid var(--border); }
 .tfield__label { font-size: 12px; color: var(--text-3); }
 .tfield__in {
   box-sizing: border-box;
@@ -197,3 +269,7 @@
   outline: none;
 }
 .tfield__in:focus { border-color: rgba(124, 140, 248, 0.6); }
+
+.settings__body {
+  padding: 0 18px 14px;
+}

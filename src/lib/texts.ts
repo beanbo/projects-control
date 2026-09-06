@@ -1,5 +1,5 @@
 /** Строки, порождаемые UI (§4.7). Строки ядра приходят готовыми (Notice.text, status_text и т. п.). */
-import { count, NOUNS } from './format';
+import { count, NOUNS, pluralWord } from './format';
 
 export const T = {
   overview: 'Обзор',
@@ -35,6 +35,10 @@ export const applyLabel = (apply: string): string => APPLY[apply] ?? apply;
 export const applyHint = (apply: string): string =>
   ({ restart: 'применится после перезапуска', live: 'применится сразу', reload: 'применится после перезагрузки' })[apply] ??
   `применится: ${applyLabel(apply)}`;
+
+/** «1 непрочитанное событие» · «5 непрочитанных событий» — шапка центра уведомлений. */
+export const unreadText = (n: number): string =>
+  `${count(n, NOUNS.unread)} ${pluralWord(n, NOUNS.event)}`;
 
 /** «N/M под присмотром». */
 export const guardedText = (guarded: number, total: number): string => (total ? `${guarded}/${total} под присмотром` : '');

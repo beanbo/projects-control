@@ -1,17 +1,32 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '@/app/store';
 import type { AgentRow, Settings } from '@/bridge/ipc-types';
 import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, settingsUpdate, toastExample } from '@/bridge/commands';
+import pkg from '../../../package.json';
 import './SettingsPage.css';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
-function Toggle({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) {
+/** Строка настройки: слева название и пояснение, справа управление (макет). */
+function Row({ label, desc, children }: { label: string; desc?: string; children: ReactNode }) {
   return (
-    <button className={cx('toggle', on && 'toggle--on')} onClick={() => onChange(!on)} role="switch" aria-checked={on}>
-      <span className="toggle__knob" />
-      <span className="toggle__label">{label}</span>
-    </button>
+    <div className="srow">
+      <div className="srow__text">
+        <div className="srow__label">{label}</div>
+        {desc && <div className="srow__desc">{desc}</div>}
+      </div>
+      <div className="srow__ctl">{children}</div>
+    </div>
+  );
+}
+
+function Toggle({ on, onChange, label, desc }: { on: boolean; onChange: (v: boolean) => void; label: string; desc?: string }) {
+  return (
+    <Row label={label} desc={desc}>
+      <button className={cx('sw', on && 'sw--on')} onClick={() => onChange(!on)} role="switch" aria-checked={on} aria-label={label}>
+        <span className="sw__knob" />
+      </button>
+    </Row>
   );
 }
 
@@ -61,59 +76,83 @@ export function SettingsPage() {
   return (
     <section className="page settings">
       <div className="page__head">
-        <h1 className="page__title">Настройки</h1>
+        <div>
+          <h1 className="page__title">Настройки</h1>
+          <div className="page__sub">Projects control v{pkg.version} · Windows 11 · один оператор</div>
+        </div>
+        <div className="settings__file mono">%APPDATA%\ProjectsControl\settings.json</div>
       </div>
       {notice && <div className="settings__notice">{notice}</div>}
       <div className="settings__cols">
         <div className="settings__col">
-          <div className="card">
-            <div className="card__title">Уведомления Windows</div>
-            <Toggle on={t.enabled} onChange={(v) => setToast('enabled', v)} label="Показывать тосты" />
-            <Toggle on={t.err} onChange={(v) => setToast('err', v)} label="Сбой и потеря связи" />
-            <Toggle on={t.guard} onChange={(v) => setToast('guard', v)} label="Действия сторожа" />
-            <Toggle on={t.warn} onChange={(v) => setToast('warn', v)} label="Предупреждения" />
-            <Toggle on={t.biz} onChange={(v) => setToast('biz', v)} label="События проектов" />
-            <Toggle on={t.quiet_hours} onChange={(v) => setToast('quiet_hours', v)} label="Тихие часы 23:00–08:00" />
-            <Toggle on={t.sound} onChange={(v) => setToast('sound', v)} label="Звук" />
-            <div className="settings__hint">Тост — только на новое событие или смену статуса, не при запуске.</div>
-            <button className="btn" onClick={() => toastExample().catch((e) => setNotice((e as { text?: string })?.text ?? 'ошибка'))}>
-              Показать пример
-            </button>
+          <div className="card card--rows">
+            <div className="card__head">
+              <span>Уведомления Windows</span>
+              <span className="card__hint">тосты · центр уведомлений</span>
+            </div>
+            <Toggle on={t.enabled} onChange={(v) => setToast('enabled', v)} label="Показывать уведомления Windows" desc="тосты справа внизу + центр уведомлений Windows" />
+            <Toggle on={t.err} onChange={(v) => setToast('err', v)} label="Сбой и потеря связи" desc="статус err: процесс упал, связи нет, синк сломан" />
+            <Toggle on={t.guard} onChange={(v) => setToast('guard', v)} label="Действия сторожа" desc="перезапуск, петля рестартов, «не умер»" />
+            <Toggle on={t.warn} onChange={(v) => setToast('warn', v)} label="Предупреждения" desc="статус warn: лог молчит, off-site бэкап падает, сертификат" />
+            <Toggle on={t.biz} onChange={(v) => setToast('biz', v)} label="События проектов" desc="новый заказ, заявка, жалоба, тикет" />
+            <Toggle on={t.quiet_hours} onChange={(v) => setToast('quiet_hours', v)} label="Тихие часы 23:00–08:00" desc="копятся в центре уведомлений, тосты не показываются" />
+            <Toggle on={t.sound} onChange={(v) => setToast('sound', v)} label="Звук" desc="системный звук уведомления" />
+            <div className="srow srow--foot">
+              <span className="srow__desc">
+                Тост — только на новое событие или смену статуса модуля (не при запуске приложения и не повторно за уже показанное). Клик открывает модуль на вкладке «События».
+              </span>
+              <button className="btn" onClick={() => toastExample().catch((e) => setNotice((e as { text?: string })?.text ?? 'ошибка'))}>
+                Показать пример
+              </button>
+            </div>
           </div>
         </div>
         <div className="settings__col">
-          <div className="card">
-            <div className="card__title">Опрос</div>
-            <Picker label="Состояние" value={p.status_sec} opts={[15, 30, 60]} unit="с" onChange={(v) => setPoll('status_sec', v)} />
-            <Picker label="Логи" value={p.log_sec} opts={[30, 60, 300]} unit="с" onChange={(v) => setPoll('log_sec', v)} />
-            <Picker label="Счётчики" value={p.data_sec} opts={[60, 300, 900]} unit="с" onChange={(v) => setPoll('data_sec', v)} />
-            <div className="settings__hint">Не чаще, чем разрешает манифест.</div>
+          <div className="card card--rows">
+            <div className="card__head">
+              <span>Опрос</span>
+              <span className="card__hint">не чаще, чем просит манифест</span>
+            </div>
+            <Picker label="Состояние процессов" desc="health, порты, процессы" value={p.status_sec} opts={[15, 30, 60]} onChange={(v) => setPoll('status_sec', v)} />
+            <Picker label="Логи и события" desc="хвост логов, лента событий" value={p.log_sec} opts={[30, 60, 300]} onChange={(v) => setPoll('log_sec', v)} />
+            <Picker label="Счётчики и таблицы" desc="SQL, API клиентов, очереди" value={p.data_sec} opts={[60, 300, 900]} onChange={(v) => setPoll('data_sec', v)} />
           </div>
-          <div className="card">
-            <div className="card__title">Общее</div>
-            <Toggle on={autostart} onChange={(v) => { setAutostart(v); autostartSet(v).catch((e) => { setNotice((e as { text?: string })?.text ?? 'ошибка'); setAutostart(!v); }); }} label="Запуск при входе в Windows" />
-            <Toggle on={settings.general.minimize_to_tray} onChange={(v) => patch({ general: { minimize_to_tray: v } })} label="Сворачивать в трей" />
-            <div className="settings__fixed">Тема: тёмная · Язык: русский (фиксировано)</div>
+          <div className="card card--rows">
+            <div className="card__head">
+              <span>Общее</span>
+            </div>
+            <Toggle on={autostart} onChange={(v) => { setAutostart(v); autostartSet(v).catch((e) => { setNotice((e as { text?: string })?.text ?? 'ошибка'); setAutostart(!v); }); }} label="Запуск при входе в Windows" desc="задача планировщика ProjectsControl · триггер «вход в систему»" />
+            <Toggle on={settings.general.minimize_to_tray} onChange={(v) => patch({ general: { minimize_to_tray: v } })} label="Сворачивать в трей" desc="закрытие окна не останавливает опрос и уведомления" />
+            <Row label="Тема · язык" desc="тёмная · русский">
+              <span className="srow__fixed">фиксировано</span>
+            </Row>
           </div>
         </div>
       </div>
 
-      <div className="card">
-        <div className="card__title settings__agents-head">
-          Агенты и пути подключения
-          <button className="linkbtn" onClick={() => manifestsRescan()}>Проверить</button>
+      <div className="card card--rows">
+        <div className="card__head">
+          <span>Агенты и пути подключения</span>
+          <span className="card__hint">
+            токены в Credential Manager · <button className="linkbtn" onClick={() => manifestsRescan()}>перечитать манифесты</button>
+          </span>
         </div>
         <AgentsTable agents={agents} />
       </div>
 
       {showClaude && <ClaudeSettings tickets={(settings.features?.tickets ?? {}) as ClaudeCfg} onSave={(k, v) => patch({ features: { tickets: { [k]: v } } })} />}
 
-      <div className="card">
-        <div className="card__title">Пути манифестов</div>
-        <textarea className="settings__paths" value={paths} onChange={(e) => { setPaths(e.target.value); setPathsDirty(true); }} rows={Math.max(3, paths.split('\n').length)} spellCheck={false} />
-        <div className="settings__paths-actions">
-          <button className="btn btn--primary" disabled={!pathsDirty} onClick={savePaths}>Сохранить</button>
-          {pathsDirty && <button className="btn" onClick={() => { setPaths(settings.manifest_paths.join('\n')); setPathsDirty(false); }}>Отмена</button>}
+      <div className="card card--rows">
+        <div className="card__head">
+          <span>Пути манифестов</span>
+          <span className="card__hint">по одному пути в строке</span>
+        </div>
+        <div className="settings__body">
+          <textarea className="settings__paths" value={paths} onChange={(e) => { setPaths(e.target.value); setPathsDirty(true); }} rows={Math.max(3, paths.split('\n').length)} spellCheck={false} />
+          <div className="settings__paths-actions">
+            <button className="btn btn--primary" disabled={!pathsDirty} onClick={savePaths}>Сохранить</button>
+            {pathsDirty && <button className="btn" onClick={() => { setPaths(settings.manifest_paths.join('\n')); setPathsDirty(false); }}>Отмена</button>}
+          </div>
         </div>
       </div>
     </section>
@@ -130,8 +169,11 @@ interface ClaudeCfg {
 /** Настройки Claude для фичи тикетов (§3.14): ярлык GUI, CLI, процесс и заголовок окна. */
 function ClaudeSettings({ tickets, onSave }: { tickets: ClaudeCfg; onSave: (key: keyof ClaudeCfg, value: string) => void }) {
   return (
-    <div className="card">
-      <div className="card__title">Claude</div>
+    <div className="card card--rows">
+      <div className="card__head">
+        <span>Claude</span>
+        <span className="card__hint">вкладка «Тикеты»</span>
+      </div>
       <div className="settings__hint">Режим GUI поднимает окно Claude Desktop и вставляет промпт из буфера. Режим claude -p запускает CLI в каталоге репозитория.</div>
       <TextField label="Ярлык Claude Desktop (.lnk/.exe)" value={tickets.claude_shortcut ?? ''} placeholder="C:\\Users\\…\\Claude.lnk" onSave={(v) => onSave('claude_shortcut', v)} />
       <TextField label="Путь к claude CLI" value={tickets.claude_cli ?? ''} placeholder="claude (или полный путь)" onSave={(v) => onSave('claude_cli', v)} />
@@ -165,70 +207,69 @@ function TextField({ label, value, placeholder, onSave }: { label: string; value
   );
 }
 
-function Picker({ label, value, opts, unit, onChange }: { label: string; value: number; opts: number[]; unit: string; onChange: (v: number) => void }) {
+function Picker({ label, desc, value, opts, onChange }: { label: string; desc?: string; value: number; opts: number[]; onChange: (v: number) => void }) {
   return (
-    <div className="picker">
-      <span className="picker__label">{label}</span>
+    <Row label={label} desc={desc}>
       <div className="picker__opts">
         {opts.map((o) => (
           <button key={o} className={cx('picker__opt', value === o && 'picker__opt--on')} onClick={() => onChange(o)}>
-            {o >= 60 ? `${o / 60} мин` : `${o} ${unit}`}
+            {o >= 60 ? `${o / 60} мин` : `${o} с`}
           </button>
         ))}
       </div>
-    </div>
+    </Row>
   );
 }
 
 function AgentsTable({ agents }: { agents: AgentRow[] }) {
   return (
-    <div className="atable" style={{ overflowX: 'auto' }}>
-      <table>
-        <thead>
-          <tr>
-            <th>Модуль</th>
-            <th>Способ</th>
-            <th>Адрес</th>
-            <th>Состояние</th>
-            <th>Контракт</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          {agents.map((a) => (
-            <AgentRowView key={a.module_id as string} a={a} />
-          ))}
-        </tbody>
-      </table>
+    <div className="atable">
+      <div className="atable__head">
+        <span>Модуль</span>
+        <span>Способ</span>
+        <span>Адрес</span>
+        <span>Состояние</span>
+        <span>Контракт</span>
+        <span />
+      </div>
+      {agents.map((a) => (
+        <AgentRowView key={a.module_id as string} a={a} />
+      ))}
     </div>
   );
 }
 
+const STATE_TEXT: Record<string, string> = { Ok: 'отвечает', Slow: 'медленно', Down: 'не отвечает', Unsupported: 'нет агента' };
+
 function AgentRowView({ a }: { a: AgentRow }) {
   const [token, setToken] = useState('');
   const lintCount = a.contract_lints.reduce((s, l) => s + l.count, 0) + a.manifest_lints.reduce((s, l) => s + l.count, 0);
+  const planned = a.kind === 'none' && !a.manifest_error;
+  const color = a.manifest_error ? 'var(--err)' : planned ? 'var(--text-4)' : STATE_COLOR[a.state as string] ?? 'var(--idle)';
   return (
-    <tr className={cx(a.manifest_error && 'atable__err')}>
-      <td>{a.name}</td>
-      <td>{a.kind}</td>
-      <td className="mono atable__addr">{a.address}</td>
-      <td>
-        <span className="atable__dot" style={{ background: STATE_COLOR[a.state as string] ?? 'var(--idle)' }} />
-        {a.manifest_error ? <span className="atable__errtext">{a.manifest_error}</span> : (a.state as string)}
-      </td>
-      <td>
+    <div className={cx('atable__row', a.manifest_error && 'atable__row--err')}>
+      <span className="atable__name">{a.name}</span>
+      <span className="atable__via">{a.kind}</span>
+      <span className="mono atable__addr">{a.address}</span>
+      <span className="atable__state" style={{ color }}>
+        <span className="atable__dot" style={{ background: color }} />
+        <span className="atable__statetext">
+          {a.manifest_error ?? (planned ? 'не опрашивается' : STATE_TEXT[a.state as string] ?? (a.state as string))}
+        </span>
+      </span>
+      <span className="atable__lints">
         {a.compat && (a.compat as { kind?: string }).kind === 'Newer' && <span className="badge badge--warn">агент новее</span>}
-        {lintCount > 0 ? `${lintCount} замеч.` : '0 замеч.'}
-      </td>
-      <td className="atable__acts">
+        {lintCount > 0 ? `${lintCount} замеч.` : 'замечаний нет'}
+      </span>
+      <span className="atable__acts">
         {a.needs_token && (
           <span className="atable__token">
             <input className="atable__tokin" type="password" placeholder="токен" value={token} onChange={(e) => setToken(e.target.value)} />
             <button className="linkbtn" onClick={() => { agentTokenSet(a.module_id as string, token).then(() => setToken('')).catch(() => {}); }}>Задать</button>
           </span>
         )}
-        <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>
-      </td>
-    </tr>
+        {!planned && <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>}
+      </span>
+    </div>
   );
 }
