@@ -1,0 +1,36 @@
+{
+  "id": "umedia",
+  "name": "UmediaPlus",
+  "type": "Шлюз ТВ ↔ медиасервис · ump_server :8770",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/umedia"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "_gw_run.log",
+      "path": "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_run.log",
+      "filter_out": [
+        "/api/remote/poll"
+      ]
+    },
+    {
+      "name": "_gw_run.log.err",
+      "path": "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_run.log.err"
+    },
+    {
+      "name": "_gw_autostart.log",
+      "path": "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_autostart.log"
+    },
+    {
+      "name": "tv_debug.log",
+      "path": "C:\\Main\\Drive\\UmediaPlus\\gateway\\tv_debug.log"
+    }
+  ],
+  "tickets": null
+}

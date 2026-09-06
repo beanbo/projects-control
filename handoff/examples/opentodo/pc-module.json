@@ -1,0 +1,25 @@
+{
+  "id": "opentodo",
+  "name": "OpenTodo",
+  "type": "Планировщик задач · sync-сервер ПК ↔ телефон",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/opentodo"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "error.log",
+      "path": "%APPDATA%\\OpenTodo\\error.log"
+    },
+    {
+      "name": "error.log.1",
+      "path": "%APPDATA%\\OpenTodo\\error.log.1"
+    }
+  ],
+  "tickets": null
+}

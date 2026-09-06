@@ -1,0 +1,29 @@
+{
+  "id": "parking",
+  "name": "Бот паркинга 7.57",
+  "type": "Telegram-бот · long polling · общий сторож с Print Studio",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/parking"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "bot.log",
+      "path": "C:\\Main\\Drive\\cherry\\parking_bot\\bot.log"
+    },
+    {
+      "name": "watchdog.log",
+      "path": "C:\\Main\\Drive\\print_cost_bot\\data\\log\\watchdog.log"
+    },
+    {
+      "name": "watchdog.out",
+      "path": "C:\\Main\\Drive\\cherry\\parking_bot\\watchdog.out"
+    }
+  ],
+  "tickets": null
+}

@@ -1,0 +1,33 @@
+{
+  "id": "ha",
+  "name": "Home Assistant",
+  "type": "Умный дом · HAOS в Hyper-V",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/ha"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "ha core logs",
+      "path": "ssh:root@192.168.31.125:ha core logs",
+      "filter_out": [
+        "dreame_vacuum",
+        "xiaomi_miot"
+      ]
+    },
+    {
+      "name": "backup-ha.log",
+      "path": "C:\\Main\\Scripts\\ha\\backup-ha.log"
+    },
+    {
+      "name": "ha-git-mirror.log",
+      "path": "C:\\Main\\Scripts\\ha\\ha-git-mirror.log"
+    }
+  ],
+  "tickets": null
+}

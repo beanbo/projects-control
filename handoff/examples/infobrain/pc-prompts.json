@@ -1,0 +1,23 @@
+{
+  "skills": [
+    "/task-understanding",
+    "/implementation-plan",
+    "/mini-results",
+    "/ticket-results",
+    "/deep-review"
+  ],
+  "prompts": [
+    {
+      "id": "goal",
+      "label": "▶ Выполнить тикет",
+      "result": "Work results/{id}/ · Results EN + RU · Claude-review EN · патч",
+      "text": "/goal выполни данный тикет. Проведи Live тестирование. После выполнения вызови 3 волны workflow скептиков на Opus.\nПо результатам работы сделай подпапку с номером тикета в папке Work results и в этой подпапке сформируй Results на английском и русском языках + Claude-review на английском + патч в work results."
+    },
+    {
+      "id": "final",
+      "label": "Сопроводительный текст",
+      "result": "1 предложение RU + EN",
+      "text": "Сопроводительный текст 1 предложение на русском и английском формата:\n\nТеперь...\n\nИзменения протестированы."
+    }
+  ]
+}

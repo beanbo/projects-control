@@ -1,0 +1,29 @@
+{
+  "id": "cherry",
+  "name": "Cherry Quarter",
+  "type": "Telegram-бот + Mini App · docker compose",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/cherry"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "bot",
+      "path": "docker:cherry-bot"
+    },
+    {
+      "name": "api",
+      "path": "docker:cherry-api"
+    },
+    {
+      "name": "web",
+      "path": "docker:cherry-web"
+    }
+  ],
+  "tickets": null
+}
