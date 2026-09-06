@@ -6,6 +6,8 @@ import './ConfirmDialog.css';
 export function ConfirmDialog() {
   const confirm = useStore((s) => s.confirm);
   const close = useStore((s) => s.closeConfirm);
+  // Имя модуля, а не id: в шапке диалога человеку понятнее (макет).
+  const name = useStore((s) => (confirm ? s.modules[confirm.moduleId]?.manifest.name : null));
   if (!confirm) return null;
 
   const run = async () => {
@@ -21,7 +23,7 @@ export function ConfirmDialog() {
   return (
     <div className="cdlg__scrim" onClick={close}>
       <div className={`cdlg ${confirm.danger ? 'cdlg--danger' : ''}`} onClick={(e) => e.stopPropagation()}>
-        <div className="cdlg__eyebrow">ПОДТВЕРЖДЕНИЕ · {confirm.moduleId}</div>
+        <div className="cdlg__eyebrow">ПОДТВЕРЖДЕНИЕ · {name ?? confirm.moduleId}</div>
         <div className="cdlg__title">{confirm.title}</div>
         <div className="cdlg__body">{confirm.body}</div>
         <div className="cdlg__actions">

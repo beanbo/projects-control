@@ -79,35 +79,43 @@
   gap: 10px;
 }
 .tile__word {
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 600;
 }
 .tile__badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
+  padding: 1px 6px;
   border-radius: var(--radius-badge);
-  font-size: 11px;
-  font-weight: 600;
+  font-family: var(--font-mono);
+  font-size: 10px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--on-accent);
+  white-space: nowrap;
 }
 .tile__badge--err {
-  background: var(--err);
+  background: rgba(229, 98, 79, 0.16);
+  color: var(--err);
 }
 .tile__badge--warn {
-  background: var(--suspect);
+  background: rgba(227, 166, 58, 0.16);
+  color: var(--suspect);
 }
 .tile__detail {
   font-size: 13px;
   color: var(--text-3);
   line-height: 1.4;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tile__guard {
   font-size: 12px;
   color: var(--text-4);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .tile__bars {
   display: flex;
@@ -124,6 +132,8 @@
 }
 .tile__foot {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 8px;
   min-width: 0;
   font-size: 12px;
@@ -135,12 +145,36 @@
 .tile__foot-time {
   color: var(--text-4);
   font-variant-numeric: tabular-nums;
+  margin-right: 8px;
 }
 .tile__foot-text {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Кнопка primary-действия в футере плитки: клик не открывает модуль, всегда спрашивает подтверждение. */
+.tile__act {
+  flex: none;
+  background: none;
+  border: 1px solid rgba(124, 140, 248, 0.35);
+  border-radius: var(--radius-chip);
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.tile__act:hover {
+  background: var(--accent-bg);
+}
+.tile__act:disabled {
+  color: var(--text-4);
+  border-color: var(--border-2);
+  cursor: default;
 }
 
 /* Модуль в планах: список дел, а не работающий модуль — приглушён и без данных. */

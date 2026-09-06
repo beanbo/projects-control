@@ -6,7 +6,7 @@ import { statusColor } from './model';
 import { barHeight, parseHealth } from './health';
 import { logKey } from './log';
 import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
-import { T } from '@/lib/texts';
+import { applyHint, applyLabel, T } from '@/lib/texts';
 import { validateVar } from '@/lib/validation';
 import { actionRun, editsDiscard, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
 import { TicketsTab } from '@/features/tickets/TicketsTab';
@@ -175,18 +175,28 @@ function HealthBars({ h, min, range, height }: { h: string | null | undefined; m
   );
 }
 
+/** Подпись над полоской: «аптайм 4д 11ч · 0 рестартов за 24 ч · последний: …». */
+function healthCaption(s: NonNullable<ModuleView['status']>): string {
+  const parts: string[] = [];
+  if (s.uptime_sec != null) parts.push(`аптайм ${fmtDuration(s.uptime_sec)}`);
+  if (s.restarts_24h != null) parts.push(`${count(s.restarts_24h, NOUNS.restart)} за 24 ч`);
+  if (s.last_restart?.reason) parts.push(`последний: ${s.last_restart.reason}`);
+  return parts.join(' · ');
+}
+
 function StateTab({ m }: { m: ModuleView }) {
   const s = m.status;
+  const caption = s ? healthCaption(s) : '';
   return (
     <div className="state">
-      {s && (
+      {s && (parseHealth(s.health_24h) || caption) && (
         <div className="state__health">
-          <HealthBars h={s.health_24h} min={16} range={24} height={40} />
           <div className="state__caption">
-            {s.uptime_sec != null && <span>аптайм {fmtDuration(s.uptime_sec)}</span>}
-            {s.restarts_24h != null && <span>{count(s.restarts_24h, NOUNS.restart)} за 24 ч</span>}
-            {s.last_restart?.reason && <span>последний: {s.last_restart.reason}</span>}
+            <span>−24 ч</span>
+            <span className="state__caption-mid">{caption}</span>
+            <span>сейчас</span>
           </div>
+          <HealthBars h={s.health_24h} min={16} range={24} height={40} />
         </div>
       )}
       <div className="state__grid">
@@ -199,17 +209,19 @@ function StateTab({ m }: { m: ModuleView }) {
                 <div className="proc__name">{p.name}</div>
                 <div className="proc__detail">{p.detail}</div>
               </div>
-              <span className="proc__state">{p.state}</span>
+              <span className="proc__state" style={{ color: statusColor(p.level) }}>
+                {p.state}
+              </span>
             </div>
           ))}
         </div>
         <div className="counters">
           {(m.data?.counters ?? []).map((c: Counter, i) => (
             <div key={i} className="counter">
+              <div className="counter__label">{c.label}</div>
               <div className="counter__val" style={{ color: c.level ? statusColor(c.level) : undefined }}>
                 {c.value}
               </div>
-              <div className="counter__label">{c.label}</div>
               <div className="counter__sub">{c.sub}</div>
             </div>
           ))}
@@ -224,9 +236,16 @@ function DataTableView({ t }: { t: DataTable }) {
   const [all, setAll] = useState(false);
   const rows = all ? t.rows : t.rows.slice(0, 4);
   return (
-    <div className="card">
-      <div className="card__title">{t.title}</div>
-      <div className="dtable" style={{ overflowX: 'auto' }}>
+    <div className="card card--table">
+      <div className="dtable__head">
+        <span>{t.title}</span>
+        {t.rows.length > 4 && (
+          <button className="linkbtn" onClick={() => setAll((v) => !v)}>
+            {all ? 'свернуть' : `все (${t.rows.length}) →`}
+          </button>
+        )}
+      </div>
+      <div className="dtable">
         <table>
           <thead>
             <tr>{t.columns.map((c, i) => <th key={i}>{c}</th>)}</tr>
@@ -237,6 +256,11 @@ function DataTableView({ t }: { t: DataTable }) {
                 {r.map((cell, j) => (
                   <td key={j} className={cx(cell.mono && 'mono')} style={{ color: cell.level ? statusColor(cell.level) : undefined }}>
                     {cell.t}
+                    {cell.bar != null && (
+                      <span className="dtable__bar">
+                        <span style={{ width: `${Math.max(0, Math.min(100, cell.bar))}%` }} />
+                      </span>
+                    )}
                   </td>
                 ))}
               </tr>
@@ -244,11 +268,6 @@ function DataTableView({ t }: { t: DataTable }) {
           </tbody>
         </table>
       </div>
-      {t.rows.length > 4 && (
-        <button className="linkbtn" onClick={() => setAll((v) => !v)}>
-          {all ? 'свернуть' : `все (${t.rows.length}) →`}
-        </button>
-      )}
     </div>
   );
 }
@@ -264,7 +283,12 @@ function VarsTab({ m }: { m: ModuleView }) {
   return (
     <div className="vars">
       <div className="vars__banner">
-        <span>live — сразу · restart — после перезапуска · reload — перезагрузка · manual/locked — только чтение</span>
+        <span>
+          Секреты скрыты — показать по действию, авто-скрытие 10 с. <span className="apply--restart">перезапуск</span> — применится после
+          перезапуска · <span className="apply--live">на лету</span> — сразу · <span className="apply--reload">reload</span> — перезагрузка
+          интеграции · <span className="apply--manual">руками</span> — только на сервере · <span className="apply--locked">не менять</span> —
+          только чтение.
+        </span>
         {restartEdits.length > 0 && (
           <div className="vars__apply">
             <span>{count(restartEdits.length, NOUNS.change)} · после перезапуска</span>
@@ -292,16 +316,29 @@ function VarGroup({ title, vars, m, open }: { title: string; vars: Var[]; m: Mod
   const secrets = vars.filter((v) => v.secret).length;
   const restarts = vars.filter((v) => v.apply === 'restart').length;
   return (
-    <div className="card">
+    <div className="card card--rows">
       <button className="vargroup__head" onClick={() => setExpanded((v) => !v)}>
-        <span>{title}</span>
-        <span className="vargroup__meta">
-          {vars.length}
-          {restarts ? ` · ${restarts} требуют перезапуска` : ''}
-          {secrets ? ` · ${count(secrets, NOUNS.secret)}` : ''}
+        <span className="vargroup__title">
+          <span>{title}</span>
+          <span className="vargroup__meta">
+            {vars.length}
+            {restarts ? ` · ${restarts} требуют перезапуска` : ''}
+            {secrets ? ` · ${count(secrets, NOUNS.secret)}` : ''}
+          </span>
         </span>
+        <span className="vargroup__toggle">{expanded ? 'свернуть' : 'развернуть'}</span>
       </button>
-      {expanded && vars.map((v) => <VarRow key={v.name} v={v} m={m} />)}
+      {expanded && (
+        <>
+          <div className="varhead">
+            <span>Имя · источник</span>
+            <span>Значение</span>
+            <span>Применение</span>
+            <span />
+          </div>
+          {vars.map((v) => <VarRow key={v.name} v={v} m={m} />)}
+        </>
+      )}
     </div>
   );
 }
@@ -343,28 +380,36 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
         <span className="varrow__src">{v.source}</span>
       </div>
       <div className="varrow__value">
-        {v.secret ? (
-          <span className="mono">{revealed ?? '••••••'}</span>
-        ) : (
-          <span className="mono">{v.value ?? '—'}</span>
-        )}
-        {v.flag && <span className="varrow__flag">{v.flag}</span>}
-        {edit && <span className="varrow__mark">изменено · перезапуск</span>}
-      </div>
-      <div className={cx('varrow__apply', `apply--${v.apply}`)}>{v.apply}</div>
-      <div className="varrow__acts">
         {editing ? (
           <div className="vareditor">
             <input className={cx('vareditor__in', err && 'vareditor__in--err')} value={value} placeholder={v.value ?? ''} onChange={(e) => { setValue(e.target.value); setErr(validateVar(v.type, e.target.value)); }} />
-            <button className="btn btn--primary" onClick={save}>
-              Сохранить
-            </button>
-            <button className="btn" onClick={() => setEditing(false)}>
-              Отмена
-            </button>
-            {err && <span className="vareditor__err">{err}</span>}
+            <div className="vareditor__foot">
+              <span className={cx('vareditor__note', err && 'vareditor__note--err')}>{err ?? applyHint(v.apply)}</span>
+              <span className="vareditor__btns">
+                <button className="btn" onClick={() => setEditing(false)}>
+                  Отмена
+                </button>
+                <button className="btn btn--primary" onClick={save}>
+                  Сохранить
+                </button>
+              </span>
+            </div>
           </div>
         ) : (
+          <>
+            {v.secret ? (
+              <span className="mono">{revealed ?? '••••••'}</span>
+            ) : (
+              <span className="mono">{v.value || '—'}</span>
+            )}
+            {edit && <span className="varrow__mark">изменено · {applyLabel(v.apply)}</span>}
+            {v.flag && <span className="varrow__flag">{v.flag}</span>}
+          </>
+        )}
+      </div>
+      <div className={cx('varrow__apply', `apply--${v.apply}`)}>{applyLabel(v.apply)}</div>
+      <div className="varrow__acts">
+        {!editing && (
           <>
             {v.writable && m.transport.caps.put_var ? (
               <button className="linkbtn" onClick={() => { setEditing(true); setValue(v.value ?? ''); }}>

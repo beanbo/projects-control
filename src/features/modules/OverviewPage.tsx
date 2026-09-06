@@ -54,7 +54,9 @@ export function OverviewPage() {
           <div className="page__sub">{summaryText(counts(list))}</div>
         </div>
         <div className="page__aside">
-          {lastOk && <span className="page__pollat">опрос {fmtTime(lastOk)}</span>}
+          <span className="page__pollat">
+            {lastOk ? `опрос ${fmtTime(lastOk)} · ` : ''}сортировка по серьёзности
+          </span>
           <Legend />
         </div>
       </div>

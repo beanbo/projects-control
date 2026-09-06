@@ -19,6 +19,23 @@ export const T = {
   },
 } as const;
 
+/** Режимы применения переменной — слова из макета (APPLY). Цвет — классом `apply--<режим>`. */
+const APPLY: Record<string, string> = {
+  restart: 'перезапуск',
+  live: 'на лету',
+  reload: 'reload',
+  manual: 'руками',
+  locked: 'не менять',
+};
+
+/** Режим применения по-русски; незнакомый режим показываем как есть. */
+export const applyLabel = (apply: string): string => APPLY[apply] ?? apply;
+
+/** Подсказка под полем правки: когда изменение вступит в силу. */
+export const applyHint = (apply: string): string =>
+  ({ restart: 'применится после перезапуска', live: 'применится сразу', reload: 'применится после перезагрузки' })[apply] ??
+  `применится: ${applyLabel(apply)}`;
+
 /** «N/M под присмотром». */
 export const guardedText = (guarded: number, total: number): string => (total ? `${guarded}/${total} под присмотром` : '');
 
