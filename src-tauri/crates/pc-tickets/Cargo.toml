@@ -1,0 +1,21 @@
+[package]
+name = "pc-tickets"
+version.workspace = true
+edition.workspace = true
+description = "Projects control — фича тикетов: файлы, парсер Mantis, промпты, Claude GUI / claude -p"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+scraper = "0.20"
+blake3 = "1"
+pc-core.workspace = true
+pc-contract.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

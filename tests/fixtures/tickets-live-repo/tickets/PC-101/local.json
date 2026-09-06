@@ -1,0 +1,22 @@
+{
+  "state": "implementing",
+  "branch": "fix/PC-101-import-overflow",
+  "runs": [
+    {
+      "ts": "2026-09-04T11:20:00+03:00",
+      "mode": "gui",
+      "label": "Выполнить тикет",
+      "note": "передано в Claude GUI · результат не отслеживается",
+      "matched_process": "claude.exe",
+      "state": null
+    },
+    {
+      "ts": "2026-09-05T16:05:00+03:00",
+      "mode": "cli",
+      "label": "промпт: перепроверь границы буфера",
+      "note": "claude -p (plan)",
+      "matched_process": null,
+      "state": "done"
+    }
+  ]
+}

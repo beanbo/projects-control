@@ -1,0 +1,19 @@
+{
+  "id": "PC-101",
+  "summary": "rtserver падает при импорте большой партии заказов",
+  "status": "assigned",
+  "handler": "kalen",
+  "reporter": "operator",
+  "category": "rtserver",
+  "priority": "высокий",
+  "severity": "крупная",
+  "submitted": "2026-09-01 10:12",
+  "updated": "2026-09-05 18:40",
+  "description": "При импорте партии более 5000 строк rtserver завершает работу без записи в лог. Воспроизводится на стенде ROAMit. Ожидается устойчивая обработка и внятная диагностика.",
+  "bugnotes": [
+    "operator (2026-09-02 09:15): повторил на партии 6300 строк — падает на ~5100-й.",
+    "kalen (2026-09-03 14:02): похоже на переполнение буфера пакета; смотрю CHECFNORTC."
+  ],
+  "attachments": ["import-6300.csv", "crash-dump-0902.txt"],
+  "source_host": "mantis.local"
+}
