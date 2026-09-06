@@ -1,0 +1,464 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useStore } from '@/app/store';
+import type { ModuleTab } from '@/app/ui-slice';
+import type { Action, Counter, DataTable, LogLine, ModuleView, Proc, Var } from '@/bridge/ipc-types';
+import { statusColor } from './model';
+import { barHeight, parseHealth } from './health';
+import { logKey } from './log';
+import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
+import { validateVar } from '@/lib/validation';
+import { actionRun, editsDiscard, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
+import { TicketsTab } from '@/features/tickets/TicketsTab';
+import './ModulePage.css';
+
+const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
+
+export function ModulePage({ id, tab }: { id: string; tab: ModuleTab }) {
+  const m = useStore((s) => s.modules[id]);
+  const navigate = useStore((s) => s.navigate);
+  const openModule = useStore((s) => s.openModule);
+
+  const hasTickets = m?.manifest.features.includes('tickets') ?? false;
+
+  useEffect(() => {
+    if (tab !== 'events') void uiViewChanged(id, tab, null);
+  }, [id, tab]);
+
+  if (!m) {
+    return (
+      <section className="page">
+        <div className="page__head">
+          <h1 className="page__title">{id}</h1>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="mpage">
+      <ModuleHeader m={m} onBack={() => navigate({ kind: 'overview' })} />
+      <div className="tabs">
+        <TabBtn label="Состояние" active={tab === 'state'} onClick={() => openModule(id, 'state')} />
+        <TabBtn label="Переменные" active={tab === 'vars'} onClick={() => openModule(id, 'vars')} badge={m.vars?.length} />
+        <TabBtn label="События" active={tab === 'events'} onClick={() => openModule(id, 'events')} badge={m.attn.count} badgeErr={m.attn.err} />
+        {hasTickets && <TabBtn label="Тикеты" active={tab === 'tickets'} onClick={() => openModule(id, 'tickets')} />}
+      </div>
+      <div className="tabbody">
+        {tab === 'state' && <StateTab m={m} />}
+        {tab === 'vars' && <VarsTab m={m} />}
+        {tab === 'events' && <EventsTab m={m} />}
+        {tab === 'tickets' && hasTickets && <TicketsTab id={id} />}
+      </div>
+    </section>
+  );
+}
+
+function TabBtn({ label, active, onClick, badge, badgeErr }: { label: string; active: boolean; onClick: () => void; badge?: number; badgeErr?: boolean }) {
+  return (
+    <button className={cx('tab', active && 'tab--active')} onClick={onClick}>
+      {label}
+      {!!badge && <span className={cx('tab__badge', badgeErr && 'tab__badge--err')}>{badge}</span>}
+    </button>
+  );
+}
+
+function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
+  const openConfirm = useStore((s) => s.openConfirm);
+  const st = m.status?.status ?? null;
+  const actions = m.actions ?? [];
+  const primary = actions.find((a) => a.kind === 'primary');
+  const rest = actions.filter((a) => a.kind !== 'primary');
+
+  const trigger = (a: Action) => {
+    if (a.kind === 'primary' || a.kind === 'danger') {
+      openConfirm({ moduleId: m.id as string, actionId: a.id, title: a.label, body: a.confirm?.body ?? '', verb: a.confirm?.verb ?? a.label, danger: a.kind === 'danger' });
+    } else {
+      void actionRun(m.id as string, a.id, false).catch(() => {});
+    }
+  };
+  const job = (a: Action) => m.jobs.find((j) => j.action_id === a.id);
+
+  return (
+    <div className="mhead">
+      <div className="mhead__left">
+        <button className="mhead__back" onClick={onBack}>
+          ← Обзор
+        </button>
+        <div className="mhead__title">
+          {m.manifest.name} <span className="mhead__type">{m.manifest.type}</span>
+        </div>
+        <div className="mhead__status" style={{ color: st ? statusColor(st) : 'var(--text-3)' }}>
+          {m.status?.status_text ?? 'Нет данных'}
+        </div>
+        <div className="mhead__detail">{m.status?.status_detail}</div>
+        {m.status?.guard && (
+          <div className="mhead__guard">
+            Сторож: {m.status.guard.mode}
+            {m.status.guard.text ? ` · ${m.status.guard.text}` : ''}
+          </div>
+        )}
+      </div>
+      <div className="mhead__actions">
+        {primary && (
+          <div className="act">
+            <button className="btn btn--primary act__primary" disabled={!!job(primary) && job(primary)!.state === 'running'} onClick={() => trigger(primary)}>
+              {job(primary)?.state === 'running' ? 'Выполняется…' : primary.label}
+            </button>
+            <JobLine j={job(primary)} />
+          </div>
+        )}
+        <div className="act__row">
+          {rest.map((a) => (
+            <div key={a.id} className="act">
+              <button className={cx('btn', a.kind === 'danger' && 'btn--danger-outline')} disabled={job(a)?.state === 'running'} onClick={() => trigger(a)}>
+                {job(a)?.state === 'running' ? 'Выполняется…' : a.label}
+              </button>
+              <JobLine j={job(a)} />
+            </div>
+          ))}
+        </div>
+        {m.status?.restart_hint && <div className="mhead__hint">{m.status.restart_hint}</div>}
+      </div>
+    </div>
+  );
+}
+
+function JobLine({ j }: { j?: { state: string; output: string } }) {
+  if (!j || j.state === 'running') return null;
+  const text = j.state === 'done' ? 'готово' : j.state === 'failed' ? `ошибка: ${j.output}` : j.state === 'timeout' ? 'не дождались ответа' : 'результат неизвестен';
+  return <div className={cx('act__result', j.state !== 'done' && 'act__result--err')}>{text}</div>;
+}
+
+// ---------- Состояние ----------
+function HealthBars({ h, min, range, height }: { h: string | null | undefined; min: number; range: number; height: number }) {
+  const bars = parseHealth(h);
+  if (!bars) return null;
+  return (
+    <div className="hbars" style={{ height }} aria-hidden>
+      {bars.map((b, i) => (
+        <span key={i} className="hbars__b" style={{ background: statusColor(b.level), height: barHeight(b, min, range) }} />
+      ))}
+    </div>
+  );
+}
+
+function StateTab({ m }: { m: ModuleView }) {
+  const s = m.status;
+  return (
+    <div className="state">
+      {s && (
+        <div className="state__health">
+          <HealthBars h={s.health_24h} min={16} range={24} height={40} />
+          <div className="state__caption">
+            {s.uptime_sec != null && <span>аптайм {fmtDuration(s.uptime_sec)}</span>}
+            {s.restarts_24h != null && <span>{count(s.restarts_24h, NOUNS.restart)} за 24 ч</span>}
+            {s.last_restart?.reason && <span>последний: {s.last_restart.reason}</span>}
+          </div>
+        </div>
+      )}
+      <div className="state__grid">
+        <div className="card">
+          <div className="card__title">Процессы и проверки</div>
+          {(s?.procs ?? []).map((p: Proc, i) => (
+            <div key={i} className="proc">
+              <span className="proc__dot" style={{ background: statusColor(p.level) }} />
+              <div className="proc__body">
+                <div className="proc__name">{p.name}</div>
+                <div className="proc__detail">{p.detail}</div>
+              </div>
+              <span className="proc__state">{p.state}</span>
+            </div>
+          ))}
+        </div>
+        <div className="counters">
+          {(m.data?.counters ?? []).map((c: Counter, i) => (
+            <div key={i} className="counter">
+              <div className="counter__val" style={{ color: c.level ? statusColor(c.level) : undefined }}>
+                {c.value}
+              </div>
+              <div className="counter__label">{c.label}</div>
+              <div className="counter__sub">{c.sub}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+      {m.data?.table && <DataTableView t={m.data.table} />}
+    </div>
+  );
+}
+
+function DataTableView({ t }: { t: DataTable }) {
+  const [all, setAll] = useState(false);
+  const rows = all ? t.rows : t.rows.slice(0, 4);
+  return (
+    <div className="card">
+      <div className="card__title">{t.title}</div>
+      <div className="dtable" style={{ overflowX: 'auto' }}>
+        <table>
+          <thead>
+            <tr>{t.columns.map((c, i) => <th key={i}>{c}</th>)}</tr>
+          </thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                {r.map((cell, j) => (
+                  <td key={j} className={cx(cell.mono && 'mono')} style={{ color: cell.level ? statusColor(cell.level) : undefined }}>
+                    {cell.t}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {t.rows.length > 4 && (
+        <button className="linkbtn" onClick={() => setAll((v) => !v)}>
+          {all ? 'свернуть' : `все (${t.rows.length}) →`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ---------- Переменные ----------
+function VarsTab({ m }: { m: ModuleView }) {
+  const openConfirm = useStore((s) => s.openConfirm);
+  const vars = m.vars ?? [];
+  const restartEdits = m.edits.filter((e) => e.applied === 'restart_required');
+  const hot = vars.filter((v) => v.hot);
+  const other = vars.filter((v) => !v.hot);
+
+  return (
+    <div className="vars">
+      <div className="vars__banner">
+        <span>live — сразу · restart — после перезапуска · reload — перезагрузка · manual/locked — только чтение</span>
+        {restartEdits.length > 0 && (
+          <div className="vars__apply">
+            <span>{count(restartEdits.length, NOUNS.change)} · после перезапуска</span>
+            <button
+              className="btn btn--primary"
+              onClick={() => openConfirm({ moduleId: m.id as string, applyRestart: true, title: 'Перезапустить и применить', body: 'Перезапуск применит сохранённые правки переменных.', verb: 'Перезапустить', danger: false })}
+            >
+              Перезапустить и применить
+            </button>
+            <button className="btn" onClick={() => void editsDiscard(m.id as string)}>
+              Отменить
+            </button>
+          </div>
+        )}
+      </div>
+      <VarGroup title="Часто меняют" vars={hot} m={m} open />
+      <VarGroup title="Остальные" vars={other} m={m} />
+    </div>
+  );
+}
+
+function VarGroup({ title, vars, m, open }: { title: string; vars: Var[]; m: ModuleView; open?: boolean }) {
+  const [expanded, setExpanded] = useState(!!open);
+  if (vars.length === 0) return null;
+  const secrets = vars.filter((v) => v.secret).length;
+  const restarts = vars.filter((v) => v.apply === 'restart').length;
+  return (
+    <div className="card">
+      <button className="vargroup__head" onClick={() => setExpanded((v) => !v)}>
+        <span>{title}</span>
+        <span className="vargroup__meta">
+          {vars.length}
+          {restarts ? ` · ${restarts} требуют перезапуска` : ''}
+          {secrets ? ` · ${count(secrets, NOUNS.secret)}` : ''}
+        </span>
+      </button>
+      {expanded && vars.map((v) => <VarRow key={v.name} v={v} m={m} />)}
+    </div>
+  );
+}
+
+function VarRow({ v, m }: { v: Var; m: ModuleView }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [err, setErr] = useState<string | null>(null);
+  const [revealed, setRevealed] = useState<string | null>(null);
+  const edit = m.edits.find((e) => e.name === v.name);
+
+  const save = async () => {
+    const e = validateVar(v.type, value);
+    if (e) {
+      setErr(e);
+      return;
+    }
+    try {
+      await varPut(m.id as string, v.name, value);
+      setEditing(false);
+    } catch (x) {
+      setErr((x as { text?: string })?.text ?? 'ошибка');
+    }
+  };
+  const reveal = async () => {
+    try {
+      const r = await varReveal(m.id as string, v.name);
+      setRevealed(r.value);
+      setTimeout(() => setRevealed(null), 10000);
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div className={cx('varrow', edit && 'varrow--edited')}>
+      <div className="varrow__name">
+        {v.name}
+        <span className="varrow__src">{v.source}</span>
+      </div>
+      <div className="varrow__value">
+        {v.secret ? (
+          <span className="mono">{revealed ?? '••••••'}</span>
+        ) : (
+          <span className="mono">{v.value ?? '—'}</span>
+        )}
+        {v.flag && <span className="varrow__flag">{v.flag}</span>}
+        {edit && <span className="varrow__mark">изменено · перезапуск</span>}
+      </div>
+      <div className={cx('varrow__apply', `apply--${v.apply}`)}>{v.apply}</div>
+      <div className="varrow__acts">
+        {editing ? (
+          <div className="vareditor">
+            <input className={cx('vareditor__in', err && 'vareditor__in--err')} value={value} placeholder={v.value ?? ''} onChange={(e) => { setValue(e.target.value); setErr(validateVar(v.type, e.target.value)); }} />
+            <button className="btn btn--primary" onClick={save}>
+              Сохранить
+            </button>
+            <button className="btn" onClick={() => setEditing(false)}>
+              Отмена
+            </button>
+            {err && <span className="vareditor__err">{err}</span>}
+          </div>
+        ) : (
+          <>
+            {v.writable && m.transport.caps.put_var ? (
+              <button className="linkbtn" onClick={() => { setEditing(true); setValue(v.value ?? ''); }}>
+                изменить
+              </button>
+            ) : (
+              <span className="varrow__ro">только чтение</span>
+            )}
+            {v.secret && m.transport.caps.reveal && (
+              <button className="linkbtn" onClick={reveal}>
+                показать
+              </button>
+            )}
+            {!v.secret && (
+              <button className="linkbtn" onClick={() => void varCopy(m.id as string, v.name)}>
+                копировать
+              </button>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- События ----------
+type EventFilter = 'all' | 'err' | 'guard' | 'biz';
+function EventsTab({ m }: { m: ModuleView }) {
+  const [filter, setFilter] = useState<EventFilter>('all');
+  const events = m.events.filter((e) => {
+    if (filter === 'all') return true;
+    if (filter === 'err') return e.level === 'err';
+    if (filter === 'guard') return e.kind === 'guard';
+    return e.kind === 'biz';
+  });
+  return (
+    <div className="events">
+      <div className="events__feed">
+        <div className="chips">
+          {(['all', 'err', 'guard', 'biz'] as EventFilter[]).map((f) => (
+            <button key={f} className={cx('chip', filter === f && 'chip--active')} onClick={() => setFilter(f)}>
+              {{ all: 'Все', err: 'Ошибки', guard: 'Сторож', biz: 'Проект' }[f]}
+            </button>
+          ))}
+        </div>
+        <div className="feed">
+          {events.map((e, i) => (
+            <div key={i} className="feed__row">
+              <span className="feed__time">{fmtTime(e.ts)}</span>
+              <span className="feed__dot" style={{ background: statusColor(e.level === 'err' ? 'err' : e.level === 'warn' ? 'suspect' : 'ok') }} />
+              <span className="feed__text">{e.text}{e.repeat > 1 ? ` ×${e.repeat}` : ''}</span>
+              <span className="feed__src">{e.src}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <LogConsole m={m} />
+    </div>
+  );
+}
+
+type LevelFilter = 'all' | 'warn' | 'err';
+function LogConsole({ m }: { m: ModuleView }) {
+  const logs = m.manifest.logs;
+  const [file, setFile] = useState<string | null>(logs[0] ?? null);
+  const [lvl, setLvl] = useState<LevelFilter>('all');
+  const win = useStore((s) => (file ? s.logs[logKey(m.id as string, file)] : undefined));
+  const setLogWindow = useStore((s) => s.setLogWindow);
+  const prependLog = useStore((s) => s.prependLog);
+  const scroller = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!file) return;
+    void uiViewChanged(m.id as string, 'events', file);
+    logTail(m.id as string, file).then((t) => setLogWindow(m.id as string, t)).catch(() => {});
+  }, [m.id, file]);
+
+  const lines = useMemo(() => {
+    const all = win?.lines ?? [];
+    return all.filter((l: LogLine) => (lvl === 'all' ? true : lvl === 'err' ? l.level === 'err' : l.level === 'err' || l.level === 'warn'));
+  }, [win, lvl]);
+
+  const loadMore = async () => {
+    if (!file || !win) return;
+    try {
+      const chunk = await logTail(m.id as string, file, win.start);
+      const ok = prependLog(m.id as string, chunk);
+      if (!ok) console.info('новых строк нет');
+    } catch {
+      /* ignore */
+    }
+  };
+
+  return (
+    <div className="console">
+      <div className="chips">
+        {logs.map((f) => (
+          <button key={f} className={cx('chip', file === f && 'chip--active')} onClick={() => setFile(f)}>
+            {f}
+          </button>
+        ))}
+        <span className="console__spacer" />
+        {(['all', 'warn', 'err'] as LevelFilter[]).map((f) => (
+          <button key={f} className={cx('chip', lvl === f && 'chip--active')} onClick={() => setLvl(f)}>
+            {{ all: 'все', warn: 'WARN+', err: 'ERR' }[f]}
+          </button>
+        ))}
+      </div>
+      {win && win.gapBefore != null && <div className="console__gap">пропущено {Math.round(win.gapBefore / 1024)} КБ — лог растёт быстрее обновления</div>}
+      <div className="console__body" ref={scroller}>
+        {win && win.start > 0 && (
+          <button className="linkbtn console__more" onClick={loadMore}>
+            ещё 64 КБ ↑
+          </button>
+        )}
+        {lines.map((l, i) => (
+          <div key={i} className={cx('logline', `logline--${l.level}`)}>
+            {l.ts && <span className="logline__ts">{l.ts}</span>}
+            <span className="logline__text">{l.text}{l.repeat > 1 ? ` ×${l.repeat}` : ''}</span>
+          </div>
+        ))}
+      </div>
+      {win && (
+        <div className="console__foot">
+          {count(lines.length, NOUNS.line)} · хвост 64 КБ по байтам · {win.encoding.locked ? win.encoding.encoding : 'кодировка не определена (ASCII)'} · размер {Math.round(win.size / 1048576)} МБ
+        </div>
+      )}
+    </div>
+  );
+}

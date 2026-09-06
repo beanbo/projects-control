@@ -1,0 +1,76 @@
+.cdlg__scrim {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+}
+.cdlg {
+  width: 520px;
+  max-width: calc(100vw - 40px);
+  background: var(--bg-card-2);
+  border: 1px solid var(--border-2);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius-card);
+  padding: 20px 22px;
+  box-shadow: var(--shadow-modal);
+}
+.cdlg--danger {
+  border-top-color: var(--err);
+}
+.cdlg__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--text-4);
+  text-transform: uppercase;
+}
+.cdlg__title {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 8px 0;
+}
+.cdlg__body {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.5;
+  margin-bottom: 18px;
+}
+.cdlg__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.btn {
+  font: inherit;
+  font-size: 13px;
+  padding: 8px 16px;
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--border-2);
+  background: var(--bg-hover);
+  color: var(--text);
+  cursor: pointer;
+}
+.btn:hover {
+  background: var(--bg-card);
+}
+.btn--primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn--primary:hover {
+  background: var(--accent-hover);
+}
+.btn--danger {
+  background: var(--err);
+  color: #fff;
+  border-color: transparent;
+  font-weight: 600;
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

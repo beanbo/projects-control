@@ -1,0 +1,18 @@
+[package]
+name = "pc-tail"
+version.workspace = true
+edition.workspace = true
+description = "Projects control — хвост лога по байтам (Seek), кодировка, уровни, схлопывание"
+
+[dependencies]
+serde.workspace = true
+encoding_rs = "0.8"
+regex.workspace = true
+memchr = "2"
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[features]
+ts-export = ["dep:ts-rs"]
