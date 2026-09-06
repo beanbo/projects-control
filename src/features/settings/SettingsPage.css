@@ -1,0 +1,199 @@
+.settings__notice {
+  background: var(--suspect-bg);
+  border: 1px solid var(--suspect);
+  border-radius: var(--radius-btn);
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+.settings__cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.settings__col {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: none;
+  border: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  padding: 6px 0;
+  width: 100%;
+}
+.toggle__knob {
+  width: 34px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--bg-hover);
+  border: 1px solid var(--border-2);
+  position: relative;
+  flex: none;
+  transition: background 0.12s;
+}
+.toggle__knob::after {
+  content: '';
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--text-3);
+  transition: transform 0.12s, background 0.12s;
+}
+.toggle--on .toggle__knob {
+  background: var(--accent);
+  border-color: transparent;
+}
+.toggle--on .toggle__knob::after {
+  transform: translateX(16px);
+  background: var(--on-accent);
+}
+.settings__hint {
+  font-size: 12px;
+  color: var(--text-4);
+  margin: 8px 0;
+}
+.settings__fixed {
+  font-size: 12px;
+  color: var(--text-4);
+  margin-top: 6px;
+}
+.picker {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 0;
+}
+.picker__label {
+  font-size: 13px;
+}
+.picker__opts {
+  display: flex;
+  gap: 4px;
+}
+.picker__opt {
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  color: var(--text-3);
+  font: inherit;
+  font-size: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-btn);
+  cursor: pointer;
+}
+.picker__opt--on {
+  background: var(--accent-bg);
+  border-color: var(--accent);
+  color: var(--text);
+}
+.settings__agents-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.atable table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.atable th {
+  text-align: left;
+  color: var(--text-4);
+  font-weight: 500;
+  padding: 6px 10px;
+}
+.atable td {
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  vertical-align: top;
+}
+.atable__addr {
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atable__dot {
+  display: inline-block;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  margin-right: 6px;
+}
+.atable__err td {
+  background: var(--err-bg);
+}
+.atable__errtext {
+  color: var(--err);
+}
+.atable__acts {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.atable__token {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.atable__tokin {
+  background: var(--bg-input);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-btn);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  padding: 3px 6px;
+  width: 120px;
+}
+.badge--warn {
+  background: var(--suspect);
+  color: var(--on-accent);
+  border-radius: var(--radius-badge);
+  font-size: 10px;
+  padding: 1px 6px;
+  margin-right: 6px;
+}
+.settings__paths {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-btn);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 8px 10px;
+  resize: vertical;
+}
+.settings__paths-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+/* поля настроек Claude (фича тикетов) */
+.tfield { display: flex; flex-direction: column; gap: 4px; padding: 7px 0; border-top: 1px solid var(--border); }
+.tfield:first-of-type { border-top: none; }
+.tfield__label { font-size: 12px; color: var(--text-3); }
+.tfield__in {
+  box-sizing: border-box;
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-btn);
+  padding: 6px 10px;
+  color: var(--text);
+  font-size: 12px;
+  outline: none;
+}
+.tfield__in:focus { border-color: rgba(124, 140, 248, 0.6); }
