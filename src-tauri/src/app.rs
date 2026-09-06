@@ -120,7 +120,8 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
     let exe = std::env::current_exe().unwrap_or_default();
     let _ = std::fs::create_dir_all(id.state_dir());
     let icon = id.state_dir().join("icon.png");
-    if !icon.exists() {
+    // Бренд мог смениться между версиями — иначе тост и ярлык остались бы со старой иконкой.
+    if std::fs::read(&icon).map(|cur| cur != ICON_PNG).unwrap_or(true) {
         let _ = std::fs::write(&icon, ICON_PNG);
     }
     match aumid::register(id, &exe, &icon) {

@@ -10,7 +10,7 @@
 }
 .titlebar__brand { display: flex; align-items: center; gap: 8px; }
 .titlebar__brand > * { pointer-events: none; }
-.titlebar__logo { width: 14px; height: 14px; border-radius: 3px; background: var(--accent); display: block; }
+.titlebar__logo { width: 16px; height: 16px; display: block; }
 .titlebar__name { font-size: 12px; color: var(--text-3); white-space: nowrap; }
 .titlebar__controls { display: flex; height: var(--titlebar-h); }
 .wc {

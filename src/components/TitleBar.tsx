@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import appIcon from '@/assets/app-icon.svg';
 import './TitleBar.css';
 
 function useWindowControls() {
@@ -34,7 +35,7 @@ export function TitleBar() {
   return (
     <header className="titlebar" data-tauri-drag-region>
       <div className="titlebar__brand" data-tauri-drag-region>
-        <span className="titlebar__logo" />
+        <img className="titlebar__logo" src={appIcon} width={16} height={16} alt="" />
         <span className="titlebar__name">Projects control</span>
       </div>
       <div className="titlebar__controls">
