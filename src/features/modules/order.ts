@@ -1,8 +1,9 @@
 /** Единственная реализация правила сортировки плиток (спека §2, §4.1, §5.5): rank asc, attn desc, name asc. */
 import type { ModuleView } from '@/bridge/ipc-types';
-import { NO_DATA_RANK, SEVERITY } from './model';
+import { NO_DATA_RANK, PLANNED_RANK, SEVERITY } from './model';
 
 export function rankOf(m: ModuleView): number {
+  if (m.manifest.planned) return PLANNED_RANK; // список дел — всегда хвостом
   return m.status ? SEVERITY[m.status.status] : NO_DATA_RANK;
 }
 

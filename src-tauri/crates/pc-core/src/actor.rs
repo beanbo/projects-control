@@ -187,6 +187,11 @@ impl ModuleActor {
         if !self.edits.is_empty() {
             self.write_edits();
         }
+        // Модуль «в планах»: агента ещё нет, опрашивать нечего. Таймеры опроса
+        // выключены целиком, поэтому такой модуль не будит задачу, не занимает пул
+        // и не может дать ни обрыва связи, ни уведомления. Актор живёт только ради
+        // команд UI, которые для него сводятся к «нечего показывать».
+        let planned = self.cfg.manifest.planned;
         let mut t_status = tokio::time::interval(self.cfg.poll.status);
         let mut t_events = tokio::time::interval(self.cfg.poll.events);
         let mut t_data = tokio::time::interval(self.cfg.poll.data);
@@ -206,9 +211,9 @@ impl ModuleActor {
                         Some(m) => { if self.handle(m, &mut t_status, &mut t_events, &mut t_data).await { break; } }
                     }
                 }
-                _ = t_status.tick() => self.poll_status().await,
-                _ = t_events.tick() => self.poll_events().await,
-                _ = t_data.tick() => self.poll_data().await,
+                _ = t_status.tick(), if !planned => self.poll_status().await,
+                _ = t_events.tick(), if !planned => self.poll_events().await,
+                _ = t_data.tick(), if !planned => self.poll_data().await,
                 _ = t_log.tick(), if self.open_log.is_some() => self.log_tick().await,
                 _ = t_jobs.tick(), if self.has_running_job() => self.jobs_tick().await,
             }
@@ -311,6 +316,11 @@ impl ModuleActor {
 
     // ---------- Status ----------
     async fn poll_status(&mut self) {
+        // Ручное «Проверить» и реконфигурация тоже зовут опрос — для модуля в планах
+        // выходим здесь, чтобы ни один путь не создал ложный обрыв связи.
+        if self.cfg.manifest.planned {
+            return;
+        }
         let Some(permit) = self.acquire(self.lane()).await else { return };
         let t0 = Instant::now();
         let res = self.transport.status(self.cx(self.lane(), 2500)).await;

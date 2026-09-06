@@ -46,3 +46,7 @@
 .mod__badge--err { background: rgba(229,98,79,.16); color: var(--err); }
 .minibars { display: flex; align-items: flex-end; gap: 1px; height: 14px; flex: none; }
 .minibars__b { width: 2px; opacity: .85; display: block; }
+
+/* Модуль в планах: приглушённая строка, чтобы не конкурировала с рабочими. */
+.mod--planned { opacity: 0.5; }
+.mod--planned:hover { opacity: 0.75; }

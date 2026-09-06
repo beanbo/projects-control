@@ -6,6 +6,7 @@ import { statusColor } from './model';
 import { barHeight, parseHealth } from './health';
 import { logKey } from './log';
 import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
+import { T } from '@/lib/texts';
 import { validateVar } from '@/lib/validation';
 import { actionRun, editsDiscard, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
 import { TicketsTab } from '@/features/tickets/TicketsTab';
@@ -29,6 +30,38 @@ export function ModulePage({ id, tab }: { id: string; tab: ModuleTab }) {
       <section className="page">
         <div className="page__head">
           <h1 className="page__title">{id}</h1>
+        </div>
+      </section>
+    );
+  }
+
+  // Модуль в планах: агента ещё нет, показывать нечего. Вместо вкладок — что нужно
+  // сделать, чтобы он ожил. Ни действий, ни опроса у такого модуля нет.
+  if (m.manifest.planned) {
+    return (
+      <section className="mpage">
+        <div className="mhead mhead--planned">
+          <div className="mhead__left">
+            <button className="mhead__back" onClick={() => navigate({ kind: 'overview' })}>
+              ← Обзор
+            </button>
+            <div className="mhead__title">
+              {m.manifest.name} <span className="mhead__type">{m.manifest.type}</span>
+            </div>
+            <div className="mhead__status mhead__status--planned">{T.planned}</div>
+            <div className="mhead__detail">{T.plannedDetail}</div>
+          </div>
+        </div>
+        <div className="planned">
+          <div className="planned__title">Что нужно, чтобы модуль ожил</div>
+          <ol className="planned__steps">
+            <li>Написать агента в репозитории проекта — контракт и шаблоны лежат в папке <span className="mono">integration</span> репозитория пульта.</li>
+            <li>Положить в корень проекта <span className="mono">pc-module.json</span> с адресом агента и убрать из него <span className="mono">"planned": true</span>.</li>
+            <li>Прописать путь к манифесту в Настройках, в списке путей.</li>
+          </ol>
+          <div className="planned__note">
+            Пока признак стоит, пульт этот модуль не опрашивает и не шлёт по нему уведомлений.
+          </div>
         </div>
       </section>
     );

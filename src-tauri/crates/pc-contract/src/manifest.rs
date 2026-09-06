@@ -25,6 +25,8 @@ pub enum Transport {
         dir: Option<PathBuf>,
         agent_account: Option<String>,
     },
+    /// Агента ещё нет: модуль объявлен в планах (`planned: true`), опрашивать нечего.
+    None,
 }
 
 impl Transport {
@@ -32,6 +34,7 @@ impl Transport {
         match self {
             Transport::Http { .. } => "http",
             Transport::File { .. } => "file",
+            Transport::None => "none",
         }
     }
     pub fn auth_token(&self) -> bool {
@@ -74,6 +77,9 @@ pub struct Manifest {
     pub poll_sec: PollSec,
     pub logs: Vec<LogSpec>,
     pub tickets: Option<TicketsSpec>,
+    /// Модуль объявлен, но агента ещё нет: список дел, а не рабочий модуль.
+    /// Ядро такой модуль не опрашивает и не шлёт по нему уведомлений.
+    pub planned: bool,
 }
 
 /// Родовое описание фичи для проверки путей ядром (SPEC3-3): семантику знает только фича.
@@ -187,7 +193,12 @@ pub fn parse(text: &str) -> Result<(Manifest, Vec<Lint>), ManifestParseError> {
     }
     let type_label = o.get("type").and_then(|v| v.as_str()).map(|s| sanitize_text(s, limits::MANIFEST_NAME).text).unwrap_or_default();
 
+    // Модуль «в планах»: объявлен, агента ещё нет. Транспорт для него необязателен —
+    // опрашивать нечего, поэтому его отсутствие не фатально.
+    let planned = o.get("planned").and_then(|v| v.as_bool()).unwrap_or(false);
+
     let transport = match o.get("transport").and_then(|v| v.as_object()) {
+        None if planned => Some(Transport::None),
         None => {
             fatal.push("transport: отсутствует".into());
             None
@@ -215,6 +226,7 @@ pub fn parse(text: &str) -> Result<(Manifest, Vec<Lint>), ManifestParseError> {
                 let agent_account = t.get("agent_account").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
                 Some(Transport::File { dir, agent_account })
             }
+            "none" => Some(Transport::None),
             other => {
                 fatal.push(format!("transport.kind: неизвестен «{}»", sanitize_text(other, 32).text));
                 None
@@ -312,7 +324,7 @@ pub fn parse(text: &str) -> Result<(Manifest, Vec<Lint>), ManifestParseError> {
         }
     };
 
-    Ok((Manifest { id, name, type_label, transport, poll_sec, logs, tickets }, lints))
+    Ok((Manifest { id, name, type_label, transport, poll_sec, logs, tickets, planned }, lints))
 }
 
 /// Фичи манифеста с путями для родовой проверки ядром.
@@ -403,5 +415,26 @@ mod tests {
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].name, "tickets");
         assert_eq!(f[0].required_paths, vec![m.tickets.as_ref().unwrap().repo.clone()]);
+    }
+
+    #[test]
+    fn planned_module_needs_no_transport() {
+        // Модуль «в планах»: объявлен, агента ещё нет — транспорт необязателен.
+        let (m, lints) = parse(r#"{"id":"todo1","name":"Задуманный","type":"пока только план","planned":true}"#).unwrap();
+        assert!(m.planned);
+        assert_eq!(m.transport.kind(), "none");
+        assert!(lints.is_empty(), "{lints:?}");
+
+        // Явный kind: none — то же самое.
+        let (m2, _) = parse(r#"{"id":"todo2","name":"Ещё один","type":"план","planned":true,"transport":{"kind":"none"}}"#).unwrap();
+        assert_eq!(m2.transport.kind(), "none");
+
+        // Без planned транспорт по-прежнему обязателен.
+        assert!(matches!(parse(r#"{"id":"todo3","name":"Обычный","type":"x"}"#), Err(ManifestParseError::Invalid(_))));
+
+        // Обычный модуль остаётся не-planned.
+        let (m3, _) = parse(r#"{"id":"todo4","name":"Рабочий","type":"x","transport":{"kind":"http","url":"http://127.0.0.1:9000"}}"#).unwrap();
+        assert!(!m3.planned);
+        assert_eq!(m3.transport.kind(), "http");
     }
 }

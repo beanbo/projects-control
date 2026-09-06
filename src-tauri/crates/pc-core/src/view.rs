@@ -148,6 +148,8 @@ view! {
         pub transport_kind: String,
         pub address: String,
         pub lints: Vec<LintCount>,
+        /// Модуль объявлен, агента ещё нет: показывается серым, не опрашивается.
+        pub planned: bool,
     }
 }
 
@@ -243,6 +245,7 @@ impl ModuleView {
                 transport_kind: String::new(),
                 address: String::new(),
                 lints: Vec::new(),
+                planned: false,
             },
         }
     }

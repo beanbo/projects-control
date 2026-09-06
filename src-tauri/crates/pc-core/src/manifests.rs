@@ -173,6 +173,7 @@ pub fn manifest_view_parts(m: &Manifest, load_lints: &[Lint], feature_lints: &[L
         transport_kind,
         address,
         lints,
+        planned: m.planned,
     }
 }
 
@@ -180,6 +181,7 @@ fn transport_desc(m: &Manifest) -> (String, String) {
     match &m.transport {
         manifest::Transport::Http { url, .. } => ("http".into(), url.clone()),
         manifest::Transport::File { dir, .. } => ("file".into(), dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "%LOCALAPPDATA%\\ProjectsControl\\agents\\<id>".into())),
+        manifest::Transport::None => ("none".into(), "агента ещё нет".into()),
     }
 }
 

@@ -52,4 +52,17 @@ describe('order.ts', () => {
     expect(stable).toBe(order);
     expect(first).toEqual(['a', 'b']);
   });
+
+  it('модули в планах всегда в хвосте, даже если у них сбой в статусе', () => {
+    const planned = (id: string, name: string): ModuleView =>
+      ({ ...mv(id, 'err', 9, name), manifest: { name, planned: true } } as ModuleView);
+    const modules = toMap([
+      planned('p1', 'Аaa в планах'),
+      mv('ok1', 'ok', 0, 'Бbb рабочий'),
+      planned('p2', 'Ввв в планах'),
+      mv('err1', 'err', 3, 'Ггг сбой'),
+    ]);
+    // Сначала подключённые по обычному правилу, планы — после них, между собой по имени.
+    expect(computeOrder(modules)).toEqual(['err1', 'ok1', 'p1', 'p2']);
+  });
 });

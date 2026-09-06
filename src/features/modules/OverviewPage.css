@@ -137,3 +137,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Модуль в планах: список дел, а не работающий модуль — приглушён и без данных. */
+.tile--planned {
+  opacity: 0.55;
+  border-style: dashed;
+  background: transparent;
+}
+.tile--planned:hover { opacity: 0.8; }
+.tile__word--planned {
+  color: var(--text-4);
+  font-weight: 500;
+}

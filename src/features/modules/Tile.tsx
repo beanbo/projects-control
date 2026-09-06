@@ -15,6 +15,24 @@ export function Tile({ id }: { id: string }) {
   const bars = parseHealth(m.status?.health_24h);
   const framed = st === 'err' || st === 'degraded';
   const last = m.events[0];
+  const planned = m.manifest.planned;
+
+  // Модуль в планах: агента ещё нет, показывать нечего. Плитка приглушена и
+  // остаётся строкой списка дел — ни статуса, ни полоски, ни событий.
+  if (planned) {
+    return (
+      <button className="tile tile--planned" onClick={() => openModule(id)}>
+        <div className="tile__head">
+          <div className="tile__name">{m.manifest.name}</div>
+          <div className="tile__type">{m.manifest.type}</div>
+        </div>
+        <div className="tile__status">
+          <span className="tile__word tile__word--planned">{T.planned}</span>
+        </div>
+        <div className="tile__detail">{T.plannedDetail}</div>
+      </button>
+    );
+  }
 
   return (
     <button

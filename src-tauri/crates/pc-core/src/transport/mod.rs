@@ -2,6 +2,7 @@
 //! Шаг 1 — HTTP `status`/`events`; остальные методы по умолчанию `Unsupported` (реализуются на шаге 2).
 
 pub mod file;
+pub mod none;
 pub mod http;
 
 use std::sync::Arc;
@@ -111,5 +112,6 @@ pub fn build(cfg: &ModuleConfig, client: reqwest::Client) -> Arc<dyn AgentTransp
     match &cfg.manifest.transport {
         Transport::Http { url, .. } => Arc::new(http::HttpTransport::new(url.clone(), client, cfg.auth, cfg.token.clone())),
         Transport::File { dir, .. } => Arc::new(file::FileTransport::new(dir.clone())),
+        Transport::None => Arc::new(none::NoTransport),
     }
 }

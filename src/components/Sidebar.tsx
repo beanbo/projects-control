@@ -17,7 +17,7 @@ function ModuleRow({ m, active }: { m: ModuleView; active: boolean }) {
   const openModule = useStore((s) => s.openModule);
   const bars = parseHealth(m.status?.health_24h);
   return (
-    <div className={cx('mod', active && 'mod--active')} onClick={() => openModule(m.id as string)}>
+    <div className={cx('mod', active && 'mod--active', m.manifest.planned && 'mod--planned')} onClick={() => openModule(m.id as string)}>
       <span className="mod__dot" style={{ background: dotColor(m) }} />
       <span className="mod__name">{m.manifest.name}</span>
       {m.attn.count > 0 && <span className={cx('mod__badge', m.attn.err ? 'mod__badge--err' : 'mod__badge--warn')}>{m.attn.count}</span>}
@@ -42,15 +42,17 @@ export function Sidebar() {
   const toggleNotif = useStore((s) => s.toggleNotif);
 
   const list = order.map((id) => modules[id]).filter(Boolean).sort((a, b) => rankOf(a) - rankOf(b));
-  const attnTotal = list.reduce((a, m) => a + m.attn.count, 0);
-  const guarded = list.filter(isGuarded).length;
+  // Модули в планах — список дел: в счётчике модулей и в сводке сторожа не участвуют.
+  const live = list.filter((m) => !m.manifest.planned);
+  const attnTotal = live.reduce((a, m) => a + m.attn.count, 0);
+  const guarded = live.filter(isGuarded).length;
   const activeId = route.kind === 'module' ? route.id : null;
 
   return (
     <aside className="sidebar">
       <div className={cx('nav', route.kind === 'overview' && !notifOpen && 'nav--active')} onClick={() => navigate({ kind: 'overview' })}>
         <span className="nav__label">{T.overview}</span>
-        <span className="nav__meta">{count(list.length, NOUNS.module)}</span>
+        <span className="nav__meta">{count(live.length, NOUNS.module)}</span>
       </div>
       <div className={cx('nav', notifOpen && 'nav--active')} onClick={toggleNotif}>
         <span className="nav__label">{T.notifications}</span>
@@ -59,10 +61,10 @@ export function Sidebar() {
       <div className="guard">
         <div className="guard__text">
           <div className="guard__k">{T.guard}</div>
-          <div className="guard__v">{guardedText(guarded, list.length)}</div>
+          <div className="guard__v">{guardedText(guarded, live.length)}</div>
         </div>
         <div className="guard__dots">
-          {list.map((m) => (
+          {live.map((m) => (
             <span key={m.id as string} className="guard__dot" style={{ background: dotColor(m) }} />
           ))}
         </div>

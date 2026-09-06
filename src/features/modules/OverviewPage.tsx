@@ -10,15 +10,20 @@ function counts(list: ModuleView[]) {
   let err = 0,
     problems = 0,
     ok = 0,
-    idle = 0;
+    idle = 0,
+    planned = 0;
   for (const m of list) {
+    if (m.manifest.planned) {
+      planned++; // список дел, а не работающий модуль: в счёт статусов не идёт
+      continue;
+    }
     const s = m.status?.status;
     if (s === 'err') err++;
     else if (s === 'degraded' || s === 'suspect') problems++;
     else if (s === 'ok') ok++;
     else if (s === 'idle') idle++;
   }
-  return { total: list.length, err, problems, ok, idle };
+  return { total: list.length - planned, err, problems, ok, idle, planned };
 }
 
 function Legend() {
