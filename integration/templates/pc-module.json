@@ -1,0 +1,15 @@
+{
+  "id": "myproject",
+  "name": "Мой проект",
+  "type": "Что это · из чего состоит",
+  "transport": { "kind": "http", "url": "http://127.0.0.1:8181" },
+  "poll_sec": { "status": 30, "events": 60, "data": 300 },
+  "logs": [
+    {
+      "name": "app.log",
+      "path": "C:\\путь\\к\\проекту\\log\\app.log",
+      "filter_out": ["GET /health"]
+    }
+  ],
+  "tickets": null
+}
