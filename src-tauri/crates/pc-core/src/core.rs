@@ -1,0 +1,669 @@
+//! Оркестратор ядра: один tokio-task с `select!` — команды, супервизия акторов (`JoinSet`),
+//! рескан манифестов, flush outbox, сторож живости и пробуждения (§3.2, §3.3, §3.6).
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
+
+use tokio::sync::mpsc;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+use pc_contract::model::{Status, Status5};
+
+use crate::actor::{ActorDeps, ActorMsg, ModuleActor};
+use crate::handle::CoreIn;
+use crate::ids::ModuleId;
+use crate::io::{ForeignLane, IoLanes};
+use crate::manifests::{self, Loaded};
+use crate::outbox::Outbox;
+use crate::pools::Pools;
+use crate::ports::{FeatureHook, OsPort, SinkHolder};
+use crate::store::edits::{EditsState, EditsStore, SharedEdits};
+use crate::store::seen::{SeenStore, SharedSeen};
+use crate::store::settings::Settings;
+use crate::store::{RepoConfig, RepoNotice, Repository, StoreThread};
+use crate::view::{
+    AgentRow, AttnView, Caps, Compat, CoreMessageBody, ModuleView, Notice, NoticeLevel, SectionMask, TransportSections,
+    TransportStatus, TransportView,
+};
+use crate::view_store::ViewStore;
+
+const PANIC_WINDOW: Duration = Duration::from_secs(600);
+
+struct ActorEntry {
+    tx: mpsc::Sender<ActorMsg>,
+    cancel: CancellationToken,
+    loaded: Loaded,
+    last_tick: Arc<AtomicU64>,
+    panics: u32,
+    first_panic: Option<Instant>,
+    stalled: bool,
+}
+
+pub struct Core {
+    rx: mpsc::Receiver<CoreIn>,
+    store: Arc<ViewStore>,
+    pools: Arc<Pools>,
+    io: Arc<IoLanes>,
+    client: reqwest::Client,
+    settings: Arc<Repository<Settings>>,
+    seen: SharedSeen,
+    edits: SharedEdits,
+    os: Arc<dyn OsPort>,
+    sink: Arc<SinkHolder>,
+    hooks: Vec<Arc<dyn FeatureHook>>,
+    outbox: Outbox,
+    actors: HashMap<ModuleId, ActorEntry>,
+    /// Остановленные после 3 паник — ждут `manifests_rescan()` (§3.2).
+    stopped: HashMap<ModuleId, Loaded>,
+    set: JoinSet<ModuleId>,
+    task_ids: HashMap<tokio::task::Id, ModuleId>,
+    failed: Vec<manifests::Failed>,
+    missing_since: HashMap<ModuleId, Instant>,
+    notices: Vec<Notice>,
+    hidden: bool,
+    pending_intent: Option<crate::view::PendingIntent>,
+    intent_token: u64,
+    last_wall: SystemTime,
+    last_mono: Instant,
+}
+
+fn mono_ms() -> u64 {
+    use std::sync::OnceLock;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+impl Core {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        rx: mpsc::Receiver<CoreIn>,
+        store: Arc<ViewStore>,
+        pools: Arc<Pools>,
+        io: Arc<IoLanes>,
+        client: reqwest::Client,
+        settings: Arc<Repository<Settings>>,
+        seen: SharedSeen,
+        edits: SharedEdits,
+        os: Arc<dyn OsPort>,
+        sink: Arc<SinkHolder>,
+        hooks: Vec<Arc<dyn FeatureHook>>,
+        notices: Vec<Notice>,
+    ) -> Core {
+        Core {
+            rx,
+            store,
+            pools,
+            io,
+            client,
+            settings,
+            seen,
+            edits,
+            os: os.clone(),
+            sink: sink.clone(),
+            hooks,
+            outbox: Outbox::new(os, sink),
+            actors: HashMap::new(),
+            stopped: HashMap::new(),
+            set: JoinSet::new(),
+            task_ids: HashMap::new(),
+            failed: Vec::new(),
+            missing_since: HashMap::new(),
+            notices,
+            hidden: false,
+            pending_intent: None,
+            intent_token: 0,
+            last_wall: SystemTime::now(),
+            last_mono: Instant::now(),
+        }
+    }
+
+    pub async fn run(mut self) {
+        self.rescan(false).await;
+        let mut flush = tokio::time::interval(Duration::from_millis(100));
+        flush.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut slow = tokio::time::interval(Duration::from_secs(10));
+        slow.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut rescan = tokio::time::interval(Duration::from_secs(60));
+        rescan.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        rescan.reset();
+        loop {
+            tokio::select! {
+                msg = self.rx.recv() => {
+                    match msg {
+                        None => break,
+                        Some(CoreIn::Shutdown { reply }) => {
+                            self.shutdown().await;
+                            let _ = reply.send(());
+                            break;
+                        }
+                        Some(m) => self.handle(m).await,
+                    }
+                }
+                _ = flush.tick() => self.outbox.flush(&self.store),
+                _ = slow.tick() => self.tick_slow(),
+                _ = rescan.tick() => {
+                    if self.settings.reload_if_changed().unwrap_or(false) {
+                        self.reconfigure_all();
+                        self.push_notice("settings_reloaded", NoticeLevel::Info, "настройки изменены извне, перечитано");
+                    }
+                    self.rescan(false).await;
+                }
+                joined = self.set.join_next_with_id(), if !self.set.is_empty() => {
+                    if let Some(res) = joined {
+                        self.on_actor_finished(res);
+                    }
+                }
+            }
+        }
+    }
+
+    async fn handle(&mut self, msg: CoreIn) {
+        match msg {
+            CoreIn::Subscribe { sink, reply } => {
+                self.outbox.set_sink(sink);
+                self.send_snapshot();
+                let _ = reply.send(());
+            }
+            CoreIn::UiReady { first_paint_ms } => tracing::info!(first_paint_ms, "ui.ready"),
+            CoreIn::ViewChanged { module_id, tab, log_file } => {
+                if let Some(id) = module_id {
+                    let tab_s = tab.clone().unwrap_or_default();
+                    if let Some(e) = self.actors.get(&id) {
+                        let _ = e.tx.send(ActorMsg::ViewChanged { page_open: true, tab: tab_s.clone(), log_file }).await;
+                    }
+                    for h in &self.hooks {
+                        h.on_view_changed(&id, &tab_s, true);
+                    }
+                }
+            }
+            CoreIn::RunAction { module_id, action_id, confirmed, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::RunAction { action_id, confirmed, link_edits: false, reply: r }).await;
+            }
+            CoreIn::ApplyRestart { module_id, confirmed, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::ApplyRestart { confirmed, reply: r }).await;
+            }
+            CoreIn::PutVar { module_id, name, value, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::PutVar { name, value, reply: r }).await;
+            }
+            CoreIn::Reveal { module_id, name, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::Reveal { name, reply: r }).await;
+            }
+            CoreIn::VarCopy { module_id, name, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::VarCopy { name, reply: r }).await;
+            }
+            CoreIn::LogTail { module_id, file, before, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::LogTail { file, before, reply: r }).await;
+            }
+            CoreIn::EditsDiscard { module_id, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::DiscardEdits { reply: r }).await;
+            }
+            CoreIn::SettingsUpdate { patch, base, reply } => {
+                let r = self.settings_update(patch, base).await;
+                let _ = reply.send(r);
+            }
+            CoreIn::AgentTokenSet { module_id, token, reply } => {
+                let r = self.agent_token_set(&module_id, &token).await;
+                let _ = reply.send(r);
+            }
+            CoreIn::ToastActivated { intent } => {
+                self.intent_token += 1;
+                let token = self.intent_token;
+                let expires_at = chrono::Utc::now().checked_add_signed(chrono::Duration::seconds(30)).unwrap_or_else(chrono::Utc::now).to_rfc3339();
+                let pending = crate::view::PendingIntent { token, intent, expires_at };
+                self.pending_intent = Some(pending.clone());
+                self.os.show_window();
+                self.outbox.send(CoreMessageBody::UiIntent { pending });
+            }
+            CoreIn::UiIntentAck { token } => {
+                if self.pending_intent.as_ref().map(|p| p.token == token).unwrap_or(false) {
+                    self.pending_intent = None;
+                }
+            }
+            CoreIn::MarkRead { ids, reply } => {
+                let targets: Vec<ModuleId> = ids.unwrap_or_else(|| self.actors.keys().cloned().collect());
+                let now = wall_ms();
+                self.seen.mark_read(&targets, now);
+                for id in &targets {
+                    if let Some(e) = self.actors.get(id) {
+                        let _ = e.tx.send(ActorMsg::MarkRead { read_ms: now }).await;
+                    }
+                }
+                let _ = reply.send(());
+            }
+            CoreIn::RescanManifests { reply } => {
+                self.rescan(true).await;
+                let _ = reply.send(());
+            }
+            CoreIn::ModuleRefresh { module_id } => {
+                if let Some(e) = self.actors.get(&module_id) {
+                    let _ = e.tx.send(ActorMsg::PollNow).await;
+                }
+            }
+            CoreIn::SetHidden(h) => {
+                if self.hidden != h {
+                    self.hidden = h;
+                    self.outbox.send(CoreMessageBody::VisibilityChanged { hidden: h });
+                }
+            }
+            CoreIn::Shutdown { reply } => {
+                self.shutdown().await;
+                let _ = reply.send(());
+            }
+        }
+    }
+
+    /// Переслать интерактивную команду актору; если модуля нет — ответить `not_found`.
+    async fn forward<T: Send + 'static>(
+        &self,
+        id: &ModuleId,
+        reply: tokio::sync::oneshot::Sender<crate::err::CmdResult<T>>,
+        make: impl FnOnce(tokio::sync::oneshot::Sender<crate::err::CmdResult<T>>) -> ActorMsg,
+    ) {
+        match self.actors.get(id) {
+            Some(e) => {
+                let _ = e.tx.send(make(reply)).await;
+            }
+            None => {
+                let _ = reply.send(Err(crate::err::CoreError::not_found("модуль не найден")));
+            }
+        }
+    }
+
+    fn deps(&self, last_tick: Arc<AtomicU64>) -> ActorDeps {
+        ActorDeps {
+            pools: self.pools.clone(),
+            io: self.io.clone(),
+            store: self.store.clone(),
+            seen: self.seen.clone(),
+            edits: self.edits.clone(),
+            os: self.os.clone(),
+            sink: self.sink.clone(),
+            client: self.client.clone(),
+            last_tick,
+        }
+    }
+
+    fn read_token(&self, loaded: &Loaded) -> Option<secrecy::SecretString> {
+        if !loaded.manifest.transport.auth_token() {
+            return None;
+        }
+        crate::secrets::get_token(loaded.id.as_str()).ok()
+    }
+
+    fn spawn_actor(&mut self, loaded: Loaded, restarts: u32) {
+        let poll = self.settings.with(|s| s.poll);
+        let toasts = self.settings.with(|s| s.toasts.clone());
+        let token = self.read_token(&loaded);
+        let cfg = manifests::to_config(&loaded, &poll, toasts, token);
+        let cancel = CancellationToken::new();
+        let last_tick = Arc::new(AtomicU64::new(mono_ms()));
+        let (actor, tx) = ModuleActor::build(loaded.id.clone(), cfg, self.deps(last_tick.clone()), cancel.clone(), restarts);
+        let id = loaded.id.clone();
+        let ah = self.set.spawn(async move {
+            actor.run().await;
+            id
+        });
+        self.task_ids.insert(ah.id(), loaded.id.clone());
+        self.actors.insert(
+            loaded.id.clone(),
+            ActorEntry { tx, cancel, loaded, last_tick, panics: restarts, first_panic: None, stalled: false },
+        );
+    }
+
+    async fn rescan(&mut self, revive_stopped: bool) {
+        if revive_stopped {
+            let revive: Vec<Loaded> = self.stopped.drain().map(|(_, l)| l).collect();
+            for l in revive {
+                self.store.set_override(&l.id, None);
+                self.spawn_actor(l, 0);
+            }
+        }
+        let paths = self.settings.with(|s| s.manifest_paths.clone());
+        let scan = self.io.run(ForeignLane::Cfg, move || manifests::scan(&paths)).await;
+        self.failed = scan.failed;
+        let new_ids: HashSet<ModuleId> = scan.loaded.iter().map(|l| l.id.clone()).collect();
+
+        for l in &scan.loaded {
+            self.missing_since.remove(&l.id);
+            if self.stopped.contains_key(&l.id) {
+                continue; // остановлен после паник — ждёт ручного рескана
+            }
+            match self.actors.get_mut(&l.id) {
+                None => {
+                    let subscribed = self.outbox.has_sink();
+                    self.insert_initial_view(l);
+                    self.spawn_actor(l.clone(), 0);
+                    for h in &self.hooks {
+                        h.on_module_changed(&l.id, Some(l.manifest.clone()));
+                    }
+                    if subscribed {
+                        if let Some(module) = self.store.snapshot().into_iter().find(|v| v.id == l.id) {
+                            self.outbox.send(CoreMessageBody::ModuleAdded { module });
+                        }
+                    }
+                }
+                Some(entry) => {
+                    let manifest_changed = entry.loaded.manifest != l.manifest;
+                    let view_changed = entry.loaded.features != l.features || entry.loaded.lints.len() != l.lints.len();
+                    if manifest_changed || view_changed {
+                        entry.loaded = l.clone();
+                        let tx = entry.tx.clone();
+                        self.update_manifest_view(l);
+                        for h in &self.hooks {
+                            h.on_module_changed(&l.id, Some(l.manifest.clone()));
+                        }
+                        if manifest_changed {
+                            let poll = self.settings.with(|s| s.poll);
+                            let toasts = self.settings.with(|s| s.toasts.clone());
+                            let token = self.read_token(l);
+                            let cfg = manifests::to_config(l, &poll, toasts, token);
+                            let _ = tx.send(ActorMsg::Reconfigure(cfg)).await;
+                        }
+                    }
+                }
+            }
+        }
+
+        let existing: Vec<ModuleId> = self.actors.keys().cloned().collect();
+        for id in existing {
+            if new_ids.contains(&id) {
+                continue;
+            }
+            let since = *self.missing_since.entry(id.clone()).or_insert_with(Instant::now);
+            if since.elapsed() >= Duration::from_secs(120) {
+                self.stop_actor(&id).await;
+                self.store.remove(&id);
+                self.missing_since.remove(&id);
+                self.stopped.remove(&id);
+                for h in &self.hooks {
+                    h.on_module_changed(&id, None);
+                }
+                if self.outbox.has_sink() {
+                    self.outbox.send(CoreMessageBody::ModuleRemoved { id: id.clone() });
+                }
+            }
+        }
+
+        if self.outbox.has_sink() {
+            let agents = self.agents();
+            self.outbox.send(CoreMessageBody::AgentsChanged { agents });
+        }
+    }
+
+    fn insert_initial_view(&self, l: &Loaded) {
+        let view = initial_view(l, self.seen.read_ms(&l.id));
+        self.store.insert(l.id.clone(), view);
+    }
+
+    fn update_manifest_view(&self, l: &Loaded) {
+        let mv = manifests::manifest_view_parts(&l.manifest, &l.lints, &l.feature_lints, &l.features);
+        self.store.update(&l.id, |v| {
+            v.manifest = mv;
+            SectionMask::MANIFEST
+        });
+    }
+
+    async fn stop_actor(&mut self, id: &ModuleId) {
+        if let Some(entry) = self.actors.remove(id) {
+            entry.cancel.cancel();
+            let _ = entry.tx.send(ActorMsg::Shutdown).await;
+        }
+    }
+
+    fn on_actor_finished(&mut self, joined: Result<(tokio::task::Id, ModuleId), tokio::task::JoinError>) {
+        match joined {
+            Ok((tid, _id)) => {
+                self.task_ids.remove(&tid);
+            }
+            Err(join_err) => {
+                let tid = join_err.id();
+                let Some(id) = self.task_ids.remove(&tid) else { return };
+                if !join_err.is_panic() {
+                    return;
+                }
+                let Some(entry) = self.actors.remove(&id) else { return };
+                tracing::warn!(module = %id, "actor.panic");
+                let now = Instant::now();
+                let (panics, first) = match entry.first_panic {
+                    Some(t) if now.duration_since(t) < PANIC_WINDOW => (entry.panics + 1, Some(t)),
+                    _ => (1, Some(now)),
+                };
+                if panics >= 3 {
+                    self.store.set_override(&id, Some(stopped_status()));
+                    self.stopped.insert(id.clone(), entry.loaded);
+                } else {
+                    let loaded = entry.loaded.clone();
+                    self.spawn_actor(loaded, panics);
+                    if let Some(e) = self.actors.get_mut(&id) {
+                        e.panics = panics;
+                        e.first_panic = first;
+                    }
+                    self.push_notice("actor_restarted", NoticeLevel::Warn, "модуль перезапущен после внутренней ошибки");
+                }
+            }
+        }
+    }
+
+    fn tick_slow(&mut self) {
+        let now_wall = SystemTime::now();
+        let now_mono = Instant::now();
+        let wall_gap = now_wall.duration_since(self.last_wall).unwrap_or_default();
+        let mono_gap = now_mono.duration_since(self.last_mono);
+        if wall_gap.saturating_sub(mono_gap) > Duration::from_secs(60) || mono_gap > Duration::from_secs(70) {
+            for e in self.actors.values() {
+                let _ = e.tx.try_send(ActorMsg::Resumed { gap: wall_gap });
+            }
+        }
+        self.last_wall = now_wall;
+        self.last_mono = now_mono;
+
+        let now = mono_ms();
+        let ids: Vec<ModuleId> = self.actors.keys().cloned().collect();
+        for id in ids {
+            let (stalled_now, was_stalled) = {
+                let e = &self.actors[&id];
+                let limit = (e.loaded.manifest.poll_sec.status.unwrap_or(30) as u64 * 3 * 1000).max(90_000);
+                (now.saturating_sub(e.last_tick.load(Ordering::SeqCst)) > limit, e.stalled)
+            };
+            if stalled_now && !was_stalled {
+                self.store.set_override(&id, Some(stalled_status()));
+                if let Some(e) = self.actors.get_mut(&id) {
+                    e.stalled = true;
+                }
+            } else if !stalled_now && was_stalled {
+                self.store.set_override(&id, None);
+                if let Some(e) = self.actors.get_mut(&id) {
+                    e.stalled = false;
+                }
+            }
+        }
+    }
+
+    async fn settings_update(&mut self, patch: serde_json::Value, base: u64) -> crate::err::CmdResult<Settings> {
+        // Слить внешнюю правку перед применением (§3.11).
+        let _ = self.settings.reload_if_changed();
+        let has_paths = patch.get("manifest_paths").is_some();
+        if has_paths && base != self.settings.rev() {
+            let fresh = self.settings.with(|s| s.with_rev(self.settings.rev()));
+            self.outbox.send(CoreMessageBody::SettingsChanged { settings: fresh });
+            return Err(crate::err::CoreError::new("stale", "список путей изменён извне — перечитан, проверьте и сохраните ещё раз"));
+        }
+        let old_paths = self.settings.with(|s| s.manifest_paths.clone());
+        // Слияние патча в текущие настройки.
+        let mut cur = serde_json::to_value(self.settings.read()).unwrap_or(serde_json::json!({}));
+        deep_merge(&mut cur, &patch);
+        let merged: Settings = match serde_json::from_value(cur) {
+            Ok(s) => s,
+            Err(e) => return Err(crate::err::CoreError::invalid(format!("невалидные настройки: {e}"))),
+        };
+        self.settings.update(|s| *s = merged);
+        let _ = self.settings.flush();
+        let new_paths = self.settings.with(|s| s.manifest_paths.clone());
+        self.reconfigure_all();
+        if new_paths != old_paths {
+            self.rescan(false).await;
+        }
+        let out = self.settings.with(|s| s.with_rev(self.settings.rev()));
+        self.outbox.send(CoreMessageBody::SettingsChanged { settings: out.clone() });
+        Ok(out)
+    }
+
+    async fn agent_token_set(&mut self, id: &ModuleId, token: &str) -> crate::err::CmdResult<()> {
+        crate::secrets::set_token(id.as_str(), token).map_err(|e| if e == "invalid" { crate::err::CoreError::invalid("пустой токен") } else { crate::err::CoreError::os(e) })?;
+        // Реконфигурировать актор с новым токеном (пересборка транспорта).
+        if let Some(entry) = self.actors.get(id) {
+            let poll = self.settings.with(|s| s.poll);
+            let toasts = self.settings.with(|s| s.toasts.clone());
+            let token = crate::secrets::get_token(id.as_str()).ok();
+            let cfg = manifests::to_config(&entry.loaded, &poll, toasts, token);
+            let _ = entry.tx.send(ActorMsg::Reconfigure(cfg)).await;
+        }
+        Ok(())
+    }
+
+    fn reconfigure_all(&mut self) {
+        let poll = self.settings.with(|s| s.poll);
+        let toasts = self.settings.with(|s| s.toasts.clone());
+        for entry in self.actors.values() {
+            let token = self.read_token(&entry.loaded);
+            let cfg = manifests::to_config(&entry.loaded, &poll, toasts.clone(), token);
+            let _ = entry.tx.try_send(ActorMsg::Reconfigure(cfg));
+        }
+    }
+
+    fn agents(&self) -> Vec<AgentRow> {
+        let mut out: Vec<AgentRow> = self
+            .actors
+            .values()
+            .map(|e| {
+                let state = self.store.slot(&e.loaded.id).map(|s| s.view.lock().unwrap().transport.state).unwrap_or(TransportStatus::Ok);
+                manifests::agent_row_loaded(&e.loaded, state)
+            })
+            .collect();
+        for l in self.stopped.values() {
+            out.push(manifests::agent_row_loaded(l, TransportStatus::Down));
+        }
+        out.extend(self.failed.iter().map(manifests::agent_row_failed));
+        out.sort_by(|a, b| a.name.cmp(&b.name));
+        out
+    }
+
+    fn send_snapshot(&mut self) {
+        let settings = self.settings.with(|s| s.with_rev(self.settings.rev()));
+        let agents = self.agents();
+        let notices = self.notices.clone();
+        // Неистёкший неподтверждённый интент переживает перезагрузку WebView (§3.6).
+        let pending = self.pending_intent.clone().filter(|p| chrono::DateTime::parse_from_rfc3339(&p.expires_at).map(|e| e > chrono::Utc::now()).unwrap_or(false));
+        self.outbox.snapshot(&self.store, settings, notices, self.hidden, pending, agents);
+    }
+
+    fn push_notice(&mut self, key: &str, level: NoticeLevel, text: &str) {
+        let notice = Notice { key: key.to_string(), args: Default::default(), level, text: text.to_string(), sticky: false };
+        self.outbox.send(CoreMessageBody::Notice(notice));
+    }
+
+    async fn shutdown(&mut self) {
+        let ids: Vec<ModuleId> = self.actors.keys().cloned().collect();
+        for id in ids {
+            self.stop_actor(&id).await;
+        }
+        let _ = self.settings.flush();
+        self.seen.flush();
+        let deadline = tokio::time::sleep(Duration::from_secs(2));
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                _ = &mut deadline => break,
+                j = self.set.join_next(), if !self.set.is_empty() => { if j.is_none() { break; } }
+            }
+        }
+    }
+}
+
+fn wall_ms() -> u64 {
+    chrono::Utc::now().timestamp_millis().max(0) as u64
+}
+
+/// Глубокое слияние JSON-объектов (патч поверх базы); не-объекты заменяются целиком.
+fn deep_merge(base: &mut serde_json::Value, patch: &serde_json::Value) {
+    match (base, patch) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(p)) => {
+            for (k, v) in p {
+                deep_merge(b.entry(k.clone()).or_insert(serde_json::Value::Null), v);
+            }
+        }
+        (b, p) => *b = p.clone(),
+    }
+}
+
+fn stopped_status() -> Status {
+    synthetic("внутренняя ошибка, модуль остановлен")
+}
+fn stalled_status() -> Status {
+    Status { status_text: crate::texts::MODULE_STALLED.to_string(), status_detail: "внутренняя задача не отвечает".to_string(), ..synthetic("") }
+}
+fn synthetic(detail: &str) -> Status {
+    Status {
+        status: Status5::Suspect,
+        status_text: crate::texts::INTERNAL_ERROR.to_string(),
+        status_detail: detail.to_string(),
+        guard: None,
+        uptime_sec: None,
+        restarts_24h: None,
+        last_restart: None,
+        restart_hint: String::new(),
+        health_24h: None,
+        procs: Vec::new(),
+    }
+}
+
+fn initial_view(l: &Loaded, read_ms: u64) -> ModuleView {
+    let manifest = manifests::manifest_view_parts(&l.manifest, &l.lints, &l.feature_lints, &l.features);
+    let (kind, address) = (manifest.transport_kind.clone(), manifest.address.clone());
+    ModuleView {
+        id: l.id.clone(),
+        status: None,
+        events: Vec::new(),
+        vars: None,
+        actions: None,
+        data: None,
+        jobs: Vec::new(),
+        transport: TransportView {
+            kind,
+            address,
+            state: TransportStatus::Ok,
+            caps: Caps { put_var: false, reveal: false },
+            sections: TransportSections::default(),
+            compat: Compat::Same,
+            latency_ms: None,
+            last_ok: None,
+            last_error: None,
+            lints: Vec::new(),
+            manifest_error: None,
+            restarts: 0,
+            acl_fixable: false,
+        },
+        edits: Vec::new(),
+        attn: AttnView { count: 0, err: false, read_ms },
+        manifest,
+    }
+}
+
+/// Загрузить настройки и создать репозитории. Возвращает (settings, seen, edits, notices).
+pub fn load_state(dir: &std::path::Path, store_thread: Arc<StoreThread>) -> (Arc<Repository<Settings>>, SharedSeen, SharedEdits, Vec<Notice>) {
+    let mut notices = Vec::new();
+    let (settings, n1) = Repository::<Settings>::load(dir, RepoConfig { debounce: None, corrupt_notice: "Настройки сброшены: файл повреждён" }, store_thread.clone());
+    let (seen_repo, n2) = Repository::load(dir, RepoConfig { debounce: Some(Duration::from_secs(2)), corrupt_notice: "seen-events сброшен" }, store_thread.clone());
+    let (edits_repo, n3) = Repository::<EditsState>::load(dir, RepoConfig { debounce: None, corrupt_notice: "метки правок потеряны" }, store_thread);
+    for n in [n1, n2, n3].into_iter().flatten() {
+        notices.push(notice_from(n));
+    }
+    (Arc::new(settings), Arc::new(SeenStore::new(seen_repo)), Arc::new(EditsStore::new(edits_repo)), notices)
+}
+
+fn notice_from(n: RepoNotice) -> Notice {
+    Notice { key: n.key.to_string(), args: Default::default(), level: NoticeLevel::Warn, text: n.text, sticky: true }
+}

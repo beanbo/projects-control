@@ -1,0 +1,42 @@
+{
+  "id": "lints",
+  "name": "Print Studio",
+  "type": "Telegram-бот + мини-апп · print_cost_bot",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/print"
+  },
+  "poll_sec": {
+    "status": 1,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "ok.log",
+      "path": "C:\\logs\\ok.log"
+    },
+    {
+      "name": "",
+      "path": "C:\\logs\\noname.log"
+    },
+    {
+      "name": "ok.log",
+      "path": "C:\\logs\\dup.log"
+    },
+    {
+      "name": "parent.log",
+      "path": "C:\\logs\\..\\secret.log"
+    },
+    {
+      "name": "net.log",
+      "path": "\\\\nas\\share\\net.log"
+    }
+  ],
+  "tickets": {
+    "dir": "..\\tickets",
+    "results_dir": "r",
+    "repo": "C:\\repo",
+    "prompts": "p.json"
+  }
+}

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "rank asc: err перед ok",
+    "modules": [
+      { "id": "a", "status": "ok", "attn": 0, "name": "A" },
+      { "id": "b", "status": "err", "attn": 0, "name": "B" }
+    ],
+    "expected": ["b", "a"]
+  },
+  {
+    "name": "равный ранг → attn desc",
+    "modules": [
+      { "id": "a", "status": "ok", "attn": 1, "name": "Zeta" },
+      { "id": "b", "status": "ok", "attn": 5, "name": "Alpha" }
+    ],
+    "expected": ["b", "a"]
+  },
+  {
+    "name": "равный ранг и attn → имя asc (ru)",
+    "modules": [
+      { "id": "v", "status": "ok", "attn": 0, "name": "VPN" },
+      { "id": "u", "status": "ok", "attn": 0, "name": "UmediaPlus" },
+      { "id": "p", "status": "ok", "attn": 0, "name": "Print Studio" }
+    ],
+    "expected": ["p", "u", "v"]
+  },
+  {
+    "name": "кириллица перед латиницей при равном ранге (ru)",
+    "modules": [
+      { "id": "opentodo", "status": "err", "attn": 0, "name": "OpenTodo" },
+      { "id": "parking", "status": "err", "attn": 0, "name": "Бот паркинга 7.57" }
+    ],
+    "expected": ["parking", "opentodo"]
+  },
+  {
+    "name": "нет данных (status null) — в конце, после idle",
+    "modules": [
+      { "id": "nd", "status": null, "attn": 0, "name": "AAA" },
+      { "id": "id", "status": "idle", "attn": 0, "name": "ZZZ" }
+    ],
+    "expected": ["id", "nd"]
+  }
+]

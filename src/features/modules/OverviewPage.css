@@ -1,0 +1,139 @@
+.page__aside {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+}
+.page__pollat {
+  font-size: 12px;
+  color: var(--text-4);
+}
+.legend {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.legend__dot {
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 14px;
+  margin-top: 18px;
+}
+
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 16px 18px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+  transition: border-color 0.12s, background 0.12s;
+}
+.tile:hover {
+  background: var(--bg-hover);
+  border-color: var(--tile-border-hover);
+}
+.tile--framed {
+  border-width: 1px;
+}
+
+.tile__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.tile__name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.tile__type {
+  font-size: 12px;
+  color: var(--text-4);
+  text-align: right;
+}
+.tile__status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tile__word {
+  font-size: 22px;
+  font-weight: 600;
+}
+.tile__badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-badge);
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-accent);
+}
+.tile__badge--err {
+  background: var(--err);
+}
+.tile__badge--warn {
+  background: var(--suspect);
+}
+.tile__detail {
+  font-size: 13px;
+  color: var(--text-3);
+  line-height: 1.4;
+}
+.tile__guard {
+  font-size: 12px;
+  color: var(--text-4);
+}
+.tile__bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 32px;
+  margin-top: 2px;
+}
+.tile__bar {
+  width: 100%;
+  flex: 1;
+  border-radius: 1px;
+  opacity: 0.85;
+}
+.tile__foot {
+  display: flex;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 2px;
+}
+.tile__foot-time {
+  color: var(--text-4);
+  font-variant-numeric: tabular-nums;
+}
+.tile__foot-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

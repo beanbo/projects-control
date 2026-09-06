@@ -1,0 +1,34 @@
+{
+  "id": "infobrain",
+  "name": "INFOBRAIN · ROAMit",
+  "type": "Стенд разработчика · rtserver + MySQL · тикеты Mantis",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/infobrain"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "rtserver.log",
+      "path": "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\log\\rtserver.log"
+    },
+    {
+      "name": "rtprechk",
+      "path": "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\log\\CHECFNORTC\\rtprechk.log"
+    },
+    {
+      "name": "syslog (1,4 ГБ)",
+      "path": "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\syslog\\syslog.log"
+    }
+  ],
+  "tickets": {
+    "dir": "tickets",
+    "results_dir": "Work results",
+    "repo": "C:\\Main\\Projects\\INFOBRAIN\\ROAMit",
+    "prompts": "pc-prompts.json"
+  }
+}

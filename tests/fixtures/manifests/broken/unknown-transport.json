@@ -1,0 +1,32 @@
+{
+  "id": "print",
+  "name": "Print Studio",
+  "type": "Telegram-бот + мини-апп · print_cost_bot",
+  "transport": {
+    "kind": "grpc",
+    "url": "http://127.0.0.1:1"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "bot.log",
+      "path": "C:\\Main\\Drive\\print_cost_bot\\data\\log\\bot.log",
+      "filter_out": [
+        "GET /health"
+      ]
+    },
+    {
+      "name": "watchdog.log",
+      "path": "C:\\Main\\Drive\\print_cost_bot\\data\\log\\watchdog.log"
+    },
+    {
+      "name": "bot_watchdog.out",
+      "path": "C:\\Main\\Drive\\print_cost_bot\\data\\log\\bot_watchdog.out"
+    }
+  ],
+  "tickets": null
+}

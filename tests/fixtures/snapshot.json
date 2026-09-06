@@ -1,0 +1,1211 @@
+{
+  "agents": [
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/cherry",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "cherry",
+      "name": "Cherry Quarter",
+      "needs_token": false,
+      "resolved": [
+        "docker:cherry-bot",
+        "docker:cherry-api",
+        "docker:cherry-web"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/ha",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "ha",
+      "name": "Home Assistant",
+      "needs_token": false,
+      "resolved": [
+        "ssh:root@192.168.31.125:ha core logs",
+        "C:\\Main\\Scripts\\ha\\backup-ha.log",
+        "C:\\Main\\Scripts\\ha\\ha-git-mirror.log"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/infobrain",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [
+        {
+          "code": "feature_path_missing",
+          "count": 1
+        }
+      ],
+      "module_id": "infobrain",
+      "name": "INFOBRAIN · ROAMit",
+      "needs_token": false,
+      "resolved": [
+        "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\log\\rtserver.log",
+        "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\log\\CHECFNORTC\\rtprechk.log",
+        "C:\\Main\\Projects\\INFOBRAIN\\ROAMit\\data\\syslog\\syslog.log",
+        "C:\\Main\\Projects\\INFOBRAIN\\ROAMit"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/opentodo",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "opentodo",
+      "name": "OpenTodo",
+      "needs_token": false,
+      "resolved": [
+        "C:\\Users\\kalen\\AppData\\Roaming\\OpenTodo\\error.log",
+        "C:\\Users\\kalen\\AppData\\Roaming\\OpenTodo\\error.log.1"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/print",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "print",
+      "name": "Print Studio",
+      "needs_token": false,
+      "resolved": [
+        "C:\\Main\\Drive\\print_cost_bot\\data\\log\\bot.log",
+        "C:\\Main\\Drive\\print_cost_bot\\data\\log\\watchdog.log",
+        "C:\\Main\\Drive\\print_cost_bot\\data\\log\\bot_watchdog.out"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/umedia",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "umedia",
+      "name": "UmediaPlus",
+      "needs_token": false,
+      "resolved": [
+        "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_run.log",
+        "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_run.log.err",
+        "C:\\Main\\Drive\\UmediaPlus\\gateway\\_gw_autostart.log",
+        "C:\\Main\\Drive\\UmediaPlus\\gateway\\tv_debug.log"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/vpn",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "vpn",
+      "name": "VPN",
+      "needs_token": false,
+      "resolved": [
+        "C:\\ProgramData\\ProjectsControl\\vpn\\state.json",
+        "C:\\Main\\Projects\\vpn\\logs\\claude-vpn2-launch.log"
+      ],
+      "state": "Ok"
+    },
+    {
+      "acl_fixable": false,
+      "address": "http://127.0.0.1:8180/parking",
+      "compat": {
+        "kind": "same"
+      },
+      "contract_lints": [],
+      "kind": "http",
+      "manifest_error": null,
+      "manifest_lints": [],
+      "module_id": "parking",
+      "name": "Бот паркинга 7.57",
+      "needs_token": false,
+      "resolved": [
+        "C:\\Main\\Drive\\cherry\\parking_bot\\bot.log",
+        "C:\\Main\\Drive\\print_cost_bot\\data\\log\\watchdog.log",
+        "C:\\Main\\Drive\\cherry\\parking_bot\\watchdog.out"
+      ],
+      "state": "Ok"
+    }
+  ],
+  "hidden": false,
+  "modules": [
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "cherry",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/cherry",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "bot",
+          "api",
+          "web"
+        ],
+        "name": "Cherry Quarter",
+        "transport_kind": "http",
+        "type": "Telegram-бот + Mini App · docker compose"
+      },
+      "status": {
+        "guard": {
+          "mode": "docker restart",
+          "text": "unless-stopped · heartbeat бота нет · лог bot молчит 47 мин"
+        },
+        "health_24h": "gggggggggggggggggggggggy",
+        "last_restart": {
+          "by": null,
+          "reason": "30.08 · docker compose up -d --build",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "healthy · /api/health 30 с · Up 6д · порт только внутри compose",
+            "level": "ok",
+            "name": "api · uvicorn :8000",
+            "state": "работает"
+          },
+          {
+            "detail": "Up 6д · последняя строка лога 11:53 (47 мин) · джобы каждые 5 мин · heartbeat нет",
+            "level": "suspect",
+            "name": "bot · long polling",
+            "state": "молчит"
+          },
+          {
+            "detail": "Up · /api → api:8000 · снаружи Tailscale Funnel",
+            "level": "ok",
+            "name": "web · nginx :8080",
+            "state": "работает"
+          },
+          {
+            "detail": "/data/cherry.db 3,1 МБ (WAL) · media 412 МБ · бэкапов нет",
+            "level": "suspect",
+            "name": "Том cherry-data",
+            "state": "без бэкапа"
+          },
+          {
+            "detail": "getChatMember · кэш 5 мин · fail-closed · ошибок за час 3",
+            "level": "ok",
+            "name": "Проверка членства",
+            "state": "ок"
+          }
+        ],
+        "restart_hint": "docker compose restart bot · api и web не трогаем · настройки перечитываются только при up -d",
+        "restarts_24h": 0,
+        "status": "suspect",
+        "status_detail": "лог bot молчит 47 мин при джобах каждые 5 мин · heartbeat нет",
+        "status_text": "Подозрение",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/cherry",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 3,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "ha",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/ha",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "ha core logs",
+          "backup-ha.log",
+          "ha-git-mirror.log"
+        ],
+        "name": "Home Assistant",
+        "transport_kind": "http",
+        "type": "Умный дом · HAOS в Hyper-V"
+      },
+      "status": {
+        "guard": {
+          "mode": "Supervisor",
+          "text": "watchdog Core и аддонов · VM автостарт · selfheal 3 правила · off-site бэкап падает с 26.08"
+        },
+        "health_24h": "ggggggggggggggggggggyggy",
+        "last_restart": {
+          "by": null,
+          "reason": "01.09 · ha core restart после заливки",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "running · память 1,76 / 2,0 ГБ (88 %) · доступно обновление 2026.9.0",
+            "level": "suspect",
+            "name": "Core 2026.8.3",
+            "state": "работает"
+          },
+          {
+            "detail": "healthy · watchdog Core и аддонов · resolution: no_current_backup",
+            "level": "ok",
+            "name": "Supervisor 2026.08.0",
+            "state": "healthy"
+          },
+          {
+            "detail": "running · память динамическая от 2 ГБ · диск 6,7 / 30,8 ГБ · Save при выключении ПК",
+            "level": "ok",
+            "name": "VM HAOS · Hyper-V",
+            "state": "работает"
+          },
+          {
+            "detail": "Matter Server · Tailscale · SSH · File editor · AppDaemon (пустой) · Samba не отвечает с 26.08",
+            "level": "suspect",
+            "name": "Аддоны 6 / 6",
+            "state": "Samba ⚠"
+          },
+          {
+            "detail": "12 кнопок доступны · missing пуст · токен жив · DNS-ошибка 12:02",
+            "level": "ok",
+            "name": "Домофон HomeID",
+            "state": "ок"
+          },
+          {
+            "detail": "авто 04.09 05:11 partial 75 МБ ×3 · off-site: последний успех 23.08",
+            "level": "err",
+            "name": "Бэкапы",
+            "state": "off-site ✗"
+          },
+          {
+            "detail": "M automations.yaml не закоммичен · зеркало 06:30 ок · remote нет",
+            "level": "suspect",
+            "name": "Конфиг · git на VM",
+            "state": "дрейф"
+          }
+        ],
+        "restart_hint": "ha core restart по SSH · 1–2 мин без автоматики · снимки сцен before_* живут в памяти",
+        "restarts_24h": 0,
+        "status": "degraded",
+        "status_detail": "off-site бэкап падает с 26.08 · Samba не отвечает · принтер unavailable · память Core 88 %",
+        "status_text": "Работает с проблемами",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/ha",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 3,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "infobrain",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/infobrain",
+        "features": [],
+        "features_declared": [
+          "tickets"
+        ],
+        "lints": [
+          {
+            "code": "feature_path_missing",
+            "count": 1
+          }
+        ],
+        "logs": [
+          "rtserver.log",
+          "rtprechk",
+          "syslog (1,4 ГБ)"
+        ],
+        "name": "INFOBRAIN · ROAMit",
+        "transport_kind": "http",
+        "type": "Стенд разработчика · rtserver + MySQL · тикеты Mantis"
+      },
+      "status": {
+        "guard": null,
+        "health_24h": "gggggg..................",
+        "last_restart": {
+          "by": null,
+          "reason": "14.08 · падение rtserver (terminated unexpectedly)",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "процесса нет · порт не слушает · последний статус вчера 18:00: Connections 2, Active 0, Pending 0",
+            "level": "idle",
+            "name": "rtserver.exe · порт 4711",
+            "state": "остановлен"
+          },
+          {
+            "detail": "есть при остановленном процессе = «аварийное завершение» · создан вчера 09:02 · остался после kill_servers.bat",
+            "level": "suspect",
+            "name": "crashguards/rtserver.flg",
+            "state": "остался"
+          },
+          {
+            "detail": "Running · DSN ROAMit (32-bit) · схема roamit, 416 таблиц RT_* · дамп 1,35 ГБ",
+            "level": "ok",
+            "name": "MySQL80 · localhost:3306",
+            "state": "работает"
+          },
+          {
+            "detail": "службы Manual · остановлены · второй стенд, ~1,6 ГБ RAM",
+            "level": "idle",
+            "name": "Oracle XE 21c",
+            "state": "выкл"
+          },
+          {
+            "detail": "не запущены · DISPID 1 prechk · 8 verify · 20 pickup · регистрируются в TASKS сервера",
+            "level": "idle",
+            "name": "Движки rtdisp / rtfldisp",
+            "state": "нет"
+          },
+          {
+            "detail": "LAST_ACTIVITY_TIMEOUT 3600 с · только письмо, не рестарт · SMTP офлайн: DNS email.comfone.com",
+            "level": "suspect",
+            "name": "Last Activity Monitor",
+            "state": "письмо ✗"
+          },
+          {
+            "detail": "без сервера молча закрывается · VAC.exe roamit localhost 4711",
+            "level": "idle",
+            "name": "GUI VAC / VQC",
+            "state": "закрыт"
+          }
+        ],
+        "restart_hint": "wscript progs/silent_server_roamit.vbs · ждём LISTEN :4711 · перед стартом удалить .flg с событием «остановлен оператором»",
+        "restarts_24h": null,
+        "status": "idle",
+        "status_detail": "rtserver.flg остался после taskkill — при старте будет ложная «авария» · MySQL80 работает",
+        "status_text": "Остановлен",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/infobrain",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 0,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          },
+          {
+            "code": "guard_placeholder",
+            "count": 1
+          },
+          {
+            "code": "number_placeholder",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "opentodo",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/opentodo",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "error.log",
+          "error.log.1"
+        ],
+        "name": "OpenTodo",
+        "transport_kind": "http",
+        "type": "Планировщик задач · sync-сервер ПК ↔ телефон"
+      },
+      "status": {
+        "guard": null,
+        "health_24h": "rrrrrrrrrrrrrrrrrrrrrrrr",
+        "last_restart": {
+          "by": null,
+          "reason": "вчера 01:21 · вручную",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "PID 18244 · старт вчера 01:21 · сборка 26.06, HEAD 12.07 новее · второй экземпляр не запущен",
+            "level": "ok",
+            "name": "Процесс OpenTodo.exe",
+            "state": "жив"
+          },
+          {
+            "detail": "реестр: backend=selfhost, но «listening on» нет с 26.06 · порт отвергает соединения",
+            "level": "err",
+            "name": "Sync-сервер :8765",
+            "state": "не слушает"
+          },
+          {
+            "detail": "ksa.tail7a8b52.ts.net → 127.0.0.1:8765 · активен, upstream мёртв",
+            "level": "suspect",
+            "name": "Tailscale Funnel :10000",
+            "state": "висит"
+          },
+          {
+            "detail": "state.json от 18.06.2026 · 79 дн · телефон синхронизироваться не может",
+            "level": "err",
+            "name": "Свежесть sync_store",
+            "state": "протухла"
+          },
+          {
+            "detail": "token refresh failed · invalid_request · ×1414 с 16.07 · бэкенд уже не drive",
+            "level": "err",
+            "name": "Google Drive",
+            "state": "сломан"
+          },
+          {
+            "detail": "\\\\.\\pipe\\OpenTodoCli отвечает · opentodo-cli list / next / comment",
+            "level": "ok",
+            "name": "CLI-мост",
+            "state": "ок"
+          }
+        ],
+        "restart_hint": "снаружи только kill → build\\release\\OpenTodo.exe с env из OpenTodo_Sync.bat · до 1 с правок потеряется",
+        "restarts_24h": null,
+        "status": "err",
+        "status_detail": "сервер :8765 не слушает · sync_store 79 дн · Drive-токен мёртв (×1414)",
+        "status_text": "Синхронизация не работает",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/opentodo",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 5,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          },
+          {
+            "code": "guard_placeholder",
+            "count": 1
+          },
+          {
+            "code": "number_placeholder",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "parking",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/parking",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "bot.log",
+          "watchdog.log",
+          "watchdog.out"
+        ],
+        "name": "Бот паркинга 7.57",
+        "transport_kind": "http",
+        "type": "Telegram-бот · long polling · общий сторож с Print Studio"
+      },
+      "status": {
+        "guard": {
+          "mode": "watchdog.py (общий)",
+          "text": "проверяет только наличие процесса, health нет — считает бота здоровым · Telegram недоступен без прокси"
+        },
+        "health_24h": "rrrrrrrrrrrrrrrrrrrrrrrr",
+        "last_restart": {
+          "by": null,
+          "reason": "02.09 10:08 · сторож, 3 неудачи",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "PID 31244 · запущен 02.09 10:08 сторожем · python.exe -u · stdout → watchdog.out (0 байт)",
+            "level": "ok",
+            "name": "Процесс parking_bot.py",
+            "state": "жив"
+          },
+          {
+            "detail": "нет с 02.09 10:41 · 4430 мин · 37 720 попыток · WARNING каждые ~2,3 мин · единственный источник — bot.log",
+            "level": "err",
+            "name": "Связь с Telegram",
+            "state": "нет 3 сут"
+          },
+          {
+            "detail": "слушают, curl через прокси → 302 · у процесса бота HTTPS_PROXY не задан",
+            "level": "suspect",
+            "name": "Прокси 127.0.0.1:10808 / 10809",
+            "state": "не подключён"
+          },
+          {
+            "detail": "каждые 30 с · health=None: живость = наличие процесса · 3 неудачи → kill + start · коды выхода не различает",
+            "level": "suspect",
+            "name": "Сторож pcb_watchdog",
+            "state": "слепое пятно"
+          },
+          {
+            "detail": "запасной режим с видимой консолью · не запущен · одновременно со сторожем недопустим (409)",
+            "level": "idle",
+            "name": "run.bat",
+            "state": "выкл"
+          },
+          {
+            "detail": "57 КБ · schema v4 · читать только ?mode=ro · бэкап parking.db.bak-v2 вручную",
+            "level": "ok",
+            "name": "parking.db",
+            "state": "ок"
+          }
+        ],
+        "restart_hint": "taskkill /PID 31244 /F → сторож поднимет за ~90 с · «поднимается…» до строки «Бот @… запущен» в bot.log · run.bat не запускать",
+        "restarts_24h": 0,
+        "status": "err",
+        "status_detail": "3 сут · 37 720 попыток · процесс жив, сторож проверяет только процесс · прокси не задан",
+        "status_text": "Нет связи с Telegram",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/parking",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 3,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          },
+          {
+            "code": "status_text_long",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "print",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/print",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "bot.log",
+          "watchdog.log",
+          "bot_watchdog.out"
+        ],
+        "name": "Print Studio",
+        "transport_kind": "http",
+        "type": "Telegram-бот + мини-апп · print_cost_bot"
+      },
+      "status": {
+        "guard": {
+          "mode": "watchdog.py",
+          "text": "/health каждые 30 с · 0 рестартов за 24 ч · сторож общий с parking_bot"
+        },
+        "health_24h": "gggggggggggggggggggggggg",
+        "last_restart": {
+          "by": null,
+          "reason": "02.09 11:24 · сторож, петля ×7",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "ok · ответ 12 мс · опрос 30 с · pid из data/bot.pid",
+            "level": "ok",
+            "name": "/health · 127.0.0.1:8081",
+            "state": "жив"
+          },
+          {
+            "detail": "задача Ready · триггеры: вход + каждые 10 мин · funnel_health 120 с",
+            "level": "ok",
+            "name": "Сторож pcb_watchdog",
+            "state": "следит"
+          },
+          {
+            "detail": "последний апдейт 12:39 · getUpdates ok · /health этого не видит",
+            "level": "ok",
+            "name": "Polling Telegram",
+            "state": "жив"
+          },
+          {
+            "detail": "*.ts.net → 127.0.0.1:8081 · TCP 443 ok · cloudflared не поднят",
+            "level": "ok",
+            "name": "Tailscale Funnel",
+            "state": "открыт"
+          },
+          {
+            "detail": "stable · d9c65b6 · behind 0 · лицензия dev · selfupdate notify",
+            "level": "idle",
+            "name": "Канал / ревизия",
+            "state": "stable"
+          },
+          {
+            "detail": "MQTT :1883 · печатает 62 % · 214 / 60 °C · снимок 4 с",
+            "level": "ok",
+            "name": "Принтер Elegoo CC2",
+            "state": "печатает"
+          },
+          {
+            "detail": "бот 1,9 ГБ · воркеры 0,6 ГБ · диск 212 ГБ свободно · GPU простой",
+            "level": "ok",
+            "name": "Ресурсы",
+            "state": "норма"
+          }
+        ],
+        "restart_hint": "restart_bot.ps1 → ждём ok на /health до 70 с · мини-апп недоступен ~20 с · рестарт 30–90 с",
+        "restarts_24h": 0,
+        "status": "ok",
+        "status_detail": "/health ok · polling жив · 0 рестартов за 24 ч",
+        "status_text": "В сети",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/print",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 3,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "umedia",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/umedia",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "_gw_run.log",
+          "_gw_run.log.err",
+          "_gw_autostart.log",
+          "tv_debug.log"
+        ],
+        "name": "UmediaPlus",
+        "transport_kind": "http",
+        "type": "Шлюз ТВ ↔ медиасервис · ump_server :8770"
+      },
+      "status": {
+        "guard": {
+          "mode": "Планировщик",
+          "text": "тик 10 мин · проверяет только наличие процессов · health ok · каталог 64 ч"
+        },
+        "health_24h": "ggggggggggggggggggggyggg",
+        "last_restart": {
+          "by": null,
+          "reason": "04.09 06:12 · сторож (gateway=False)",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "/api/health ok · аптайм 1д 06ч · bind 0.0.0.0 · UMP_TOKEN не задан",
+            "level": "ok",
+            "name": "ump_server :8770",
+            "state": "жив"
+          },
+          {
+            "detail": "процесс жив · пробника нет — при падении запросы висят ~400 с",
+            "level": "ok",
+            "name": "TorrServer :8090",
+            "state": "жив"
+          },
+          {
+            "detail": "процесс жив · ключ из ServerConfig.json · пустой ответ ≠ ошибка",
+            "level": "ok",
+            "name": "Jackett :9117",
+            "state": "жив"
+          },
+          {
+            "detail": "Ready · тик 12:30 · результат 0 · следующий 12:40 · _gw_autostart.log 0,3 МБ",
+            "level": "ok",
+            "name": "Сторож «UmediaPlus Gateway»",
+            "state": "следит"
+          },
+          {
+            "detail": "317 тайтлов · возраст 64 ч (макс 168) · direct, прокси 10.99.0.2 fallback",
+            "level": "ok",
+            "name": "Каталог umedia",
+            "state": "кэш"
+          },
+          {
+            "detail": "venv ump-python ok · 1 задача running · stall 300 с · бюджет 13,8 / 40 ГБ",
+            "level": "ok",
+            "name": "Конвертер PyAV",
+            "state": "работает"
+          },
+          {
+            "detail": "«Ночной администратор» S01E03 · 41:12 / 52:00 · клиент [localhost] · poll 2 с",
+            "level": "ok",
+            "name": "Сейчас на ТВ",
+            "state": "▶ играет"
+          }
+        ],
+        "restart_hint": "Stop-Process ump_server → Start-ScheduledTask «UmediaPlus Gateway» · ждём :8770 до 180 с · рвёт конвертацию",
+        "restarts_24h": 0,
+        "status": "ok",
+        "status_detail": "/api/health ok · ТВ смотрит S01E03 · 1 конвертация идёт",
+        "status_text": "В сети",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/umedia",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 0,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    },
+    {
+      "actions": null,
+      "attn": {
+        "count": 0,
+        "err": false,
+        "read_ms": 0
+      },
+      "data": null,
+      "edits": [],
+      "events": [],
+      "id": "vpn",
+      "jobs": [],
+      "manifest": {
+        "address": "http://127.0.0.1:8180/vpn",
+        "features": [],
+        "features_declared": [],
+        "lints": [],
+        "logs": [
+          "vpn-agent · state.json",
+          "claude-vpn2-launch.log"
+        ],
+        "name": "VPN",
+        "transport_kind": "http",
+        "type": "2 VPS Стокгольм · VLESS REALITY · локальный Xray"
+      },
+      "status": {
+        "guard": {
+          "mode": "Планировщик",
+          "text": "RestartCount 999 / 1 мин · IP выхода = сервер 2 · все порты серверов открыты"
+        },
+        "health_24h": "ggggggggggyggggggggggggg",
+        "last_restart": {
+          "by": null,
+          "reason": "вчера 22:10 · планировщик",
+          "ts": null
+        },
+        "procs": [
+          {
+            "detail": "Running от SYSTEM · xray.exe 26.7.28 · 1 перезапуск за 24 ч · логов у клиента нет",
+            "level": "ok",
+            "name": "Задача Xray-VPS2",
+            "state": "работает"
+          },
+          {
+            "detail": "SOCKS5 и HTTP слушают на 127.0.0.1 · частные сети мимо туннеля",
+            "level": "ok",
+            "name": "Порты 10808 / 10809",
+            "state": "слушают"
+          },
+          {
+            "detail": "ifconfig.me: 203.0.113.10 через SOCKS и HTTP · проверено 12:30 · раз в минуту",
+            "level": "ok",
+            "name": "Выход через туннель",
+            "state": "ок"
+          },
+          {
+            "detail": "443 · 45246 · 2096 · 22 открыты · OpenVPN udp/1194 · донор www.spotify.com",
+            "level": "ok",
+            "name": "Сервер 1 · .143",
+            "state": "ок"
+          },
+          {
+            "detail": "443 · 8443 · 2096 · 26620 · 22 открыты · донор www.telia.se",
+            "level": "ok",
+            "name": "Сервер 2 · .232",
+            "state": "ок"
+          },
+          {
+            "detail": "CONNECT отвечает · TLS-сертификат ещё 4 дн (acme 4×/сут, порт 80 открыт)",
+            "level": "ok",
+            "name": "Прокси телефона :8443",
+            "state": "ок"
+          },
+          {
+            "detail": "Chrome policy socks5://10808 · Claude Code http://10809 · ярлык Claude (VPN) свежий",
+            "level": "ok",
+            "name": "Прокси приложений",
+            "state": "прописан"
+          }
+        ],
+        "restart_hint": "Stop-/Start-ScheduledTask Xray-VPS2 · нужны права администратора · Chrome и Claude переподключатся сами",
+        "restarts_24h": 1,
+        "status": "ok",
+        "status_detail": "IP выхода = сервер 2 · порты 10808/10809 слушают · сертификат 8443 через 4 дн",
+        "status_text": "Туннель жив",
+        "uptime_sec": null
+      },
+      "transport": {
+        "acl_fixable": false,
+        "address": "http://127.0.0.1:8180/vpn",
+        "caps": {
+          "put_var": true,
+          "reveal": true
+        },
+        "compat": {
+          "kind": "same"
+        },
+        "kind": "http",
+        "last_error": null,
+        "last_ok": "2026-09-06T00:30:26+03:00",
+        "latency_ms": 5,
+        "lints": [
+          {
+            "code": "last_restart_no_ts",
+            "count": 1
+          }
+        ],
+        "manifest_error": null,
+        "restarts": 0,
+        "sections": {
+          "actions": null,
+          "data": null,
+          "events": null,
+          "jobs": null,
+          "log": null,
+          "status": {
+            "state": "ok"
+          },
+          "vars": null
+        },
+        "state": "Ok"
+      },
+      "vars": null
+    }
+  ],
+  "notices": [],
+  "pending_intent": null,
+  "seq": 1,
+  "settings": {
+    "features": {
+      "tickets": {
+        "claude_cli": "",
+        "claude_process": "claude.exe",
+        "claude_shortcut": "",
+        "claude_window_title": "Claude"
+      }
+    },
+    "general": {
+      "minimize_to_tray": true
+    },
+    "manifest_paths": [
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\cherry\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\ha\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\infobrain\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\opentodo\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\parking\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\print\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\umedia\\pc-module.json",
+      "C:\\Main\\Projects\\Projects control\\Projects Control приложение\\handoff\\examples\\vpn\\pc-module.json"
+    ],
+    "poll": {
+      "data_sec": 300,
+      "log_sec": 60,
+      "status_sec": 30
+    },
+    "rev": 1,
+    "schema": 1,
+    "toasts": {
+      "biz": false,
+      "enabled": true,
+      "err": true,
+      "guard": true,
+      "quiet_hours": true,
+      "sound": false,
+      "warn": false
+    }
+  },
+  "type": "Snapshot"
+}

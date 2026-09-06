@@ -1,0 +1,48 @@
+.sidebar {
+  width: var(--sidebar-w);
+  flex: none;
+  background: var(--bg-side);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+  gap: 2px;
+  min-height: 0;
+}
+.nav {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 9px 10px; border-radius: var(--radius-btn); cursor: pointer; color: var(--text-3);
+}
+.nav:hover { background: var(--bg-hover); }
+.nav--active { background: var(--accent-bg); color: var(--text); }
+.nav__label { font-weight: 500; white-space: nowrap; }
+.nav__meta { font-family: var(--font-mono); font-size: 11px; color: var(--text-4); white-space: nowrap; }
+.nav__version { font-family: var(--font-mono); font-size: 10px; color: var(--text-4); }
+.badge {
+  font-family: var(--font-mono); font-size: 10px; padding: 1px 7px; border-radius: var(--radius-badge);
+  background: rgba(227,166,58,.16); color: var(--suspect);
+}
+.guard {
+  margin: 10px 10px 8px; padding: 10px 12px; border-radius: var(--radius-btn);
+  background: var(--bg); border: 1px solid var(--border);
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.guard__text { min-width: 0; }
+.guard__k { font-size: 11px; color: var(--text-4); }
+.guard__v { font-size: 12px; color: var(--text-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 17px; }
+.guard__dots { display: flex; gap: 3px; flex: none; }
+.guard__dot { width: 8px; height: 8px; border-radius: 50%; display: block; }
+.sidebar__mods { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.mod {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+  border-radius: var(--radius-btn); cursor: pointer; color: var(--text-3);
+}
+.mod:hover { background: var(--bg-hover); }
+.mod--active { background: var(--accent-bg); color: var(--text); }
+.mod__dot { width: var(--dot); height: var(--dot); border-radius: 50%; flex: none; display: block; }
+.mod__name { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mod__badge { font-family: var(--font-mono); font-size: 10px; padding: 1px 6px; border-radius: var(--radius-badge); }
+.mod__badge--warn { background: rgba(227,166,58,.16); color: var(--suspect); }
+.mod__badge--err { background: rgba(229,98,79,.16); color: var(--err); }
+.minibars { display: flex; align-items: flex-end; gap: 1px; height: 14px; flex: none; }
+.minibars__b { width: 2px; opacity: .85; display: block; }

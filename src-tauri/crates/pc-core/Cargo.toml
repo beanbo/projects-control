@@ -1,0 +1,32 @@
+[package]
+name = "pc-core"
+version.workspace = true
+edition.workspace = true
+description = "Projects control — ядро: реестр акторов, транспорты, outbox, уведомления, хранилище"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+chrono.workspace = true
+tempfile.workspace = true
+keyring = { version = "3.6", features = ["windows-native"] }
+secrecy = "0.10"
+blake3 = "1"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
+async-trait = "0.1"
+bitflags = "2"
+pc-contract.workspace = true
+pc-tail.workspace = true
+ts-rs = { workspace = true, optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "test-util", "time", "sync"] }
+
+[features]
+ts-export = ["dep:ts-rs", "pc-contract/ts-export", "pc-tail/ts-export"]
+integration = []

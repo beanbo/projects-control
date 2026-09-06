@@ -1,0 +1,25 @@
+{
+  "id": "vpn",
+  "name": "VPN",
+  "type": "2 VPS Стокгольм · VLESS REALITY · локальный Xray",
+  "transport": {
+    "kind": "http",
+    "url": "http://127.0.0.1:8180/vpn"
+  },
+  "poll_sec": {
+    "status": 30,
+    "events": 60,
+    "data": 300
+  },
+  "logs": [
+    {
+      "name": "vpn-agent · state.json",
+      "path": "%ProgramData%\\ProjectsControl\\vpn\\state.json"
+    },
+    {
+      "name": "claude-vpn2-launch.log",
+      "path": "C:\\Main\\Projects\\vpn\\logs\\claude-vpn2-launch.log"
+    }
+  ],
+  "tickets": null
+}

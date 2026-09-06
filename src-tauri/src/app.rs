@@ -1,0 +1,258 @@
+//! Сборка приложения Tauri: окно с `data_directory` по профилю (D-9), single-instance по `identifier` (D-10),
+//! регистрация AUMID/CLSID/ярлыка своего профиля, COM-активатор тостов, трей, закрытие в трей, завершение сеанса.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use pc_core::view::UiIntent;
+use pc_core::ModuleId;
+
+use crate::app_state::AppState;
+use crate::os::{aumid, session, toast, toast_activator, toast_xml, tray};
+use crate::profile::Identity;
+use crate::Args;
+
+static APP: OnceLock<AppHandle> = OnceLock::new();
+static PENDING_ACTIVATION: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+
+const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
+
+pub fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+    if let Some(st) = app.try_state::<AppState>() {
+        st.core.block_on(st.core.handle.set_hidden(false));
+    }
+}
+
+/// Хендл приложения для ОС-адаптера ядра.
+pub fn app_handle() -> Option<AppHandle> {
+    APP.get().cloned()
+}
+
+/// Обновить признак «сворачивать в трей» (из настроек).
+pub fn set_minimize_to_tray(v: bool) {
+    MINIMIZE_TO_TRAY.store(v, Ordering::SeqCst);
+}
+
+/// Выход из приложения (меню трея, завершение сеанса) → graceful через `RunEvent::ExitRequested`.
+pub fn quit(app: &AppHandle) {
+    app.exit(0);
+}
+
+fn to_intent(a: toast_xml::ToastArgs) -> UiIntent {
+    match a {
+        toast_xml::ToastArgs::Open { module_id, .. } => UiIntent::OpenModule { id: ModuleId::new(module_id), tab: "events".into() },
+        toast_xml::ToastArgs::Act { module_id, action_id, .. } => UiIntent::ConfirmAction { id: ModuleId::new(module_id), action_id },
+    }
+}
+
+/// Активация тоста (оба пути §3.10): показать окно и передать интент ядру → UI откроет диалог.
+pub fn on_toast_activated(args: String) {
+    tracing::info!(args = %args, "toast.activated");
+    let intent = toast_xml::parse_args(&args).map(to_intent);
+    match APP.get() {
+        Some(app) => {
+            show_main(app);
+            if let (Some(intent), Some(st)) = (intent, app.try_state::<AppState>()) {
+                st.core.block_on(st.core.handle.toast_activated(intent));
+            }
+        }
+        None => {
+            PENDING_ACTIVATION.lock().map(|mut v| v.push(args)).unwrap_or(());
+        }
+    }
+}
+
+fn spike_toast(id: &Identity, icon: &std::path::Path) {
+    let tid = uuid::Uuid::new_v4().to_string();
+    let icon_uri = format!("file:///{}", icon.to_string_lossy().replace('\\', "/"));
+    let xml = toast_xml::build(&toast_xml::ToastSpec {
+        title: &format!("{} — спайк", id.display_name),
+        body: "12:40 · Агент не отвечает & <проверка>",
+        module_id: "spike",
+        toast_id: &tid,
+        primary: Some(("Перезапустить", "restart")),
+        sound: false,
+        icon: Some(&icon_uri),
+    });
+    let aumid = id.aumid;
+    std::thread::spawn(move || {
+        let _ = toast::show(aumid, &xml, on_toast_activated);
+    });
+}
+
+fn read_tickets_settings(id: &Identity) -> pc_tickets::TicketsSettings {
+    std::fs::read_to_string(id.state_dir().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("features").and_then(|f| f.get("tickets")).cloned())
+        .and_then(|t| serde_json::from_value(t).ok())
+        .unwrap_or_default()
+}
+
+fn read_min_tray(id: &Identity) -> bool {
+    std::fs::read_to_string(id.state_dir().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("general").and_then(|g| g.get("minimize_to_tray")).and_then(|b| b.as_bool()))
+        .unwrap_or(true)
+}
+
+/// Права переднего плана для всплытия окна из второго экземпляра / трея (§3.13).
+fn allow_foreground() {
+    #[allow(non_snake_case)]
+    const ASFW_ANY: u32 = 0xFFFF_FFFF;
+    // SAFETY: безвредный вызов; неудача игнорируется.
+    unsafe {
+        let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+pub fn run(id: &'static Identity, args: Args) -> i32 {
+    allow_foreground();
+    let exe = std::env::current_exe().unwrap_or_default();
+    let _ = std::fs::create_dir_all(id.state_dir());
+    let icon = id.state_dir().join("icon.png");
+    if !icon.exists() {
+        let _ = std::fs::write(&icon, ICON_PNG);
+    }
+    match aumid::register(id, &exe, &icon) {
+        Ok(()) => tracing::info!(aumid = id.aumid, "startup.aumid_registered"),
+        Err(e) => tracing::warn!(err = %e, "startup.aumid_error"),
+    }
+    match aumid::ensure_shortcut(id, &exe) {
+        Ok(p) => tracing::info!(path = %p.display(), "startup.shortcut"),
+        Err(e) => tracing::warn!(err = %e, "startup.shortcut_error"),
+    }
+    if let Err(e) = aumid::set_process_aumid(id.aumid) {
+        tracing::warn!(err = %e, "startup.aumid_process_error");
+    }
+    match toast_activator::start(id.activator_clsid, on_toast_activated) {
+        Ok(()) => tracing::info!(clsid = id.activator_clsid, "startup.activator_registered"),
+        Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
+    }
+    MINIMIZE_TO_TRAY.store(read_min_tray(id), Ordering::SeqCst);
+    let start_hidden = args.autostart && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
+    let want_spike_toast = args.spike.as_deref() == Some("toast");
+    let icon_for_spike = icon.clone();
+    let icon_for_second = icon.clone();
+
+    // Запуск ядра: собственный tokio runtime, репозитории в каталоге профиля (§3.1).
+    let os = std::sync::Arc::new(crate::bridge::OsAdapter);
+    let sink = pc_core::ports::SinkHolder::new();
+    let tickets = pc_tickets::TicketsService::new(sink.clone(), os.clone(), read_tickets_settings(id));
+    let core = pc_core::start(id.state_dir(), os, sink, vec![tickets.clone()]);
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_single_instance::init(move |app, argv, _cwd| {
+            tracing::info!(argv = ?argv, "startup.second_instance");
+            show_main(app);
+            if argv.windows(2).any(|w| w[0] == "--spike" && w[1] == "toast") {
+                spike_toast(id, &icon_for_second);
+            }
+        }))
+        .manage(crate::app_state::AppState { core, tickets })
+        .setup(move |app| {
+            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+                .title(id.display_name)
+                .inner_size(1440.0, 900.0)
+                .min_inner_size(1100.0, 700.0)
+                .center()
+                .decorations(false)
+                .shadow(true)
+                .background_color(tauri::window::Color(14, 16, 19, 255))
+                .visible(!start_hidden)
+                .data_directory(id.webview_dir())
+                .build()?;
+            tracing::info!(webview_dir = %id.webview_dir().display(), "startup.window_shown");
+            let _ = APP.set(app.handle().clone());
+            if let Err(e) = tray::setup(app.handle()) {
+                tracing::warn!(err = %e, "tray.error");
+            }
+            if let Ok(h) = win.hwnd() {
+                session::install(h.0 as isize);
+            }
+            let pending: Vec<String> = PENDING_ACTIVATION.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
+            for a in pending {
+                on_toast_activated(a);
+            }
+            if want_spike_toast {
+                spike_toast(id, &icon_for_spike);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if MINIMIZE_TO_TRAY.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    if let Some(st) = window.app_handle().try_state::<AppState>() {
+                        st.core.block_on(st.core.handle.set_hidden(true));
+                    }
+                } else {
+                    window.app_handle().exit(0);
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            crate::commands::core::core_subscribe,
+            crate::commands::core::ui_ready,
+            crate::commands::core::ui_view_changed,
+            crate::commands::core::manifests_rescan,
+            crate::commands::core::module_refresh,
+            crate::commands::core::notif_mark_read,
+            crate::commands::core::ui_intent_ack,
+            crate::commands::core::app_quit,
+            crate::commands::modules::log_tail,
+            crate::commands::modules::action_run,
+            crate::commands::modules::edits_apply_restart,
+            crate::commands::modules::var_put,
+            crate::commands::modules::var_reveal,
+            crate::commands::modules::var_copy,
+            crate::commands::modules::edits_discard,
+            crate::commands::settings::settings_update,
+            crate::commands::settings::agent_token_set,
+            crate::commands::settings::autostart_query,
+            crate::commands::settings::autostart_set,
+            crate::commands::settings::toast_example,
+            crate::commands::settings::agent_dir_fix_acl,
+            crate::commands::tickets::tickets_list,
+            crate::commands::tickets::tickets_get,
+            crate::commands::tickets::tickets_set_local,
+            crate::commands::tickets::tickets_prompts,
+            crate::commands::tickets::tickets_prompt_preview,
+            crate::commands::tickets::tickets_import_html,
+            crate::commands::tickets::tickets_handoff_gui,
+            crate::commands::tickets::tickets_run_cli,
+            crate::commands::tickets::tickets_cancel_cli,
+            crate::commands::tickets::tickets_open_path,
+        ])
+        .build(tauri::generate_context!());
+
+    let app = match app {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::error!(err = %e, "startup.failed");
+            return 1;
+        }
+    };
+
+    app.run(|app_handle, event| {
+        if let RunEvent::ExitRequested { .. } = event {
+            // Graceful: финальный flush + отмена акторов ≤ 2 с (§3.13).
+            if let Some(st) = app_handle.try_state::<AppState>() {
+                st.core.block_on(st.core.handle.shutdown());
+            }
+            tracing::info!("session.end");
+        }
+    });
+    0
+}
