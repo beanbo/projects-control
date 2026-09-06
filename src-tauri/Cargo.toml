@@ -1,0 +1,79 @@
+[workspace]
+members = ["crates/*", "."]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["kalen"]
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros", "process", "io-util"] }
+tokio-util = "0.7"
+tracing = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+regex = "1"
+ts-rs = { version = "12", features = ["serde-json-impl", "chrono-impl"] }
+tempfile = "3"
+pc-contract = { path = "crates/pc-contract" }
+pc-tail = { path = "crates/pc-tail" }
+pc-core = { path = "crates/pc-core" }
+pc-tickets = { path = "crates/pc-tickets" }
+
+[package]
+name = "projects-control"
+version.workspace = true
+description = "Projects control — пульт управления проектами"
+authors.workspace = true
+edition.workspace = true
+
+[lib]
+name = "projects_control_lib"
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+pc-contract.workspace = true
+pc-tail.workspace = true
+pc-core.workspace = true
+pc-tickets.workspace = true
+winreg = "0.56"
+uuid = { version = "1", features = ["v4"] }
+secrecy = "0.10"
+percent-encoding = "2"
+arboard = "3"
+chrono = { version = "0.4", features = ["serde"] }
+windows-core = "0.61"
+windows-implement = "0.60"
+windows = { version = "0.61", features = [
+  "Foundation", "Foundation_Collections", "Data_Xml_Dom", "UI_Notifications",
+  "Win32_Foundation", "Win32_UI_Notifications", "Win32_UI_Shell", "Win32_UI_Shell_PropertiesSystem",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_System_Ole",
+  "Win32_System_TaskScheduler", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Registry",
+  "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_Storage_EnhancedStorage",
+] }
+
+[features]
+ts-export = ["pc-contract/ts-export", "pc-tail/ts-export", "pc-core/ts-export"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "unwind"
+strip = true

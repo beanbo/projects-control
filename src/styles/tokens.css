@@ -1,0 +1,43 @@
+/* Projects control — дизайн-токены (handoff/design-tokens.md). Одна тёмная тема. */
+:root {
+  --bg:        #0E1013;
+  --bg-side:   #12151A;
+  --bg-card:   #13161B;
+  --bg-card-2: #161A20;
+  --bg-hover:  #1B2028;
+  --bg-log:    #0B0D10;
+  --bg-input:  #0E1013;
+  --border:    rgba(255,255,255,.06);
+  --border-2:  rgba(255,255,255,.12);
+  --text:      #E6E8EC;
+  --text-2:    #C9CDD3;
+  --text-3:    #9AA1AC;
+  --text-4:    #626975;
+  --accent:    #7C8CF8;  --accent-hover: #93A0FA;  --accent-bg: rgba(124,140,248,.14);
+  --on-accent: #0E1013;
+  --ok:        #4CC38A;  --ok-bg:       rgba(76,195,138,.14);
+  --degraded:  #F08A3E;  --degraded-bg: rgba(240,138,62,.14);
+  --suspect:   #E3A63A;  --suspect-bg:  rgba(227,166,58,.14);
+  --err:       #E5624F;  --err-bg:      rgba(229,98,79,.14);
+  --idle:      #6B7280;  --idle-bg:     rgba(107,114,128,.16);
+  --close-hover: #C42B1C;
+
+  /* шрифты (локально, @fontsource) */
+  --font-sans: 'IBM Plex Sans', 'Segoe UI', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', Consolas, monospace;
+
+  /* геометрия */
+  --titlebar-h: 36px;
+  --sidebar-w: 264px;
+  --actions-w: 470px;
+  --radius-card: 10px;
+  --radius-btn: 6px;
+  --radius-chip: 5px;
+  --radius-badge: 99px;
+  --dot: 7px;
+  --shadow-modal: 0 24px 60px rgba(0,0,0,.5);
+  --shadow-window: 0 12px 40px rgba(0,0,0,.18);
+  --tile-border-hover: rgba(255,255,255,.2);
+  --var-edited-bg: rgba(124,140,248,.05);
+  --invalid-border: rgba(229,98,79,.6);
+}
