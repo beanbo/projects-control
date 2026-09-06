@@ -45,6 +45,11 @@ impl PcCore {
     pub fn block_on<F: std::future::Future>(&self, f: F) -> F::Output {
         self.rt.block_on(f)
     }
+
+    /// Отдать задачу runtime ядра, не блокируя вызывающий поток (обработчики меню трея).
+    pub fn spawn<F: std::future::Future<Output = ()> + Send + 'static>(&self, f: F) {
+        self.rt.spawn(f);
+    }
 }
 
 /// Запустить ядро: собственный tokio runtime (§3.1), репозитории, актор-оркестратор.

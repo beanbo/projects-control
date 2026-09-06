@@ -20,6 +20,11 @@ export function NotificationCenter() {
   const summary = toasts
     ? [toasts.err && 'сбой', toasts.guard && 'сторож', toasts.warn && 'предупреждения', toasts.biz && 'события'].filter(Boolean).join(' · ') || 'выключены'
     : '';
+  // «Не беспокоить» включается из трея; пока активно — тостов нет, события копятся здесь.
+  const dndUntil = toasts && toasts.dnd_until_ms > Date.now() ? toasts.dnd_until_ms : 0;
+  const foot = dndUntil
+    ? `тихо до ${new Date(dndUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
+    : summary;
 
   return (
     <>
@@ -55,7 +60,7 @@ export function NotificationCenter() {
             </div>
           ))}
         </div>
-        <div className="nc__foot">Windows-уведомления: {summary} · настроить →</div>
+        <div className="nc__foot">Windows-уведомления: {foot} · настроить →</div>
       </aside>
     </>
   );

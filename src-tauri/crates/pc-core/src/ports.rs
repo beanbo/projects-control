@@ -48,6 +48,45 @@ pub struct ToastRequest {
     pub sound: bool,
 }
 
+/// Действие модуля в подменю трея. Запускается только через диалог подтверждения в окне.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayAction {
+    pub id: String,
+    pub label: String,
+    /// Правая колонка: подсказка сторожа или причина недоступности.
+    pub hint: String,
+    pub enabled: bool,
+}
+
+/// Строка модуля в меню трея.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrayModule {
+    pub id: ModuleId,
+    pub name: String,
+    pub status: Option<pc_contract::model::Status5>,
+    pub status_text: String,
+    pub status_detail: String,
+    pub attn: u32,
+    /// Время последнего успешного опроса модуля, `ЧЧ:ММ`.
+    pub polled_at: Option<String>,
+    pub actions: Vec<TrayAction>,
+    /// Почему действий нет: «нет агента», «только чтение», «нет связи».
+    pub actions_blocked: Option<String>,
+}
+
+/// Снимок для трея: иконка, тултип и меню. Собирается outbox'ом по **отправленным**
+/// секциям — трей и UI всегда показывают одно и то же, без мерцания (§3.6).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayView {
+    /// Модули в порядке сайдбара (§5.5).
+    pub modules: Vec<TrayModule>,
+    /// Худший статус среди модулей с данными.
+    pub worst: Option<pc_contract::model::Status5>,
+    pub attn_total: u32,
+    /// Самый свежий опрос среди модулей, `ЧЧ:ММ`.
+    pub polled_at: Option<String>,
+}
+
 /// Как искать окно Claude Desktop (§3.14): имя образа процесса + подстрока заголовка.
 #[derive(Clone, Debug)]
 pub struct FocusSpec {
@@ -62,9 +101,9 @@ pub struct FocusResult {
     pub matched_process: Option<String>,
 }
 
-/// Худший статус для трея (по отправленным секциям), показ окна, буфер обмена, тосты (шаг 3), фокус/оболочка (шаг 5).
+/// Снимок для трея (по отправленным секциям), показ окна, буфер обмена, тосты (шаг 3), фокус/оболочка (шаг 5).
 pub trait OsPort: Send + Sync {
-    fn tray(&self, _worst: Option<pc_contract::model::Status5>, _tooltip: &str) {}
+    fn tray(&self, _view: &TrayView) {}
     fn show_window(&self) {}
     /// Положить строку в буфер (только доменные команды, §3.12). `Err` — если недоступно.
     fn clipboard(&self, _text: &str) -> Result<(), String> {

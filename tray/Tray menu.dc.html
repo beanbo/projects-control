@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#E9EAED;font-family:'IBM Plex Sans','Segoe UI',system-ui,sans-serif;color:#1a1a1a}
+a{color:#5B6CF0}a:hover{color:#3E4FD9}
+</style>
+</helmet>
+<section style="padding:36px 44px 40px;display:flex;flex-direction:column;gap:18px;align-items:flex-start">
+<div style="display:flex;align-items:baseline;gap:10px"><span style="font:600 10px 'JetBrains Mono',monospace;padding:3px 7px;background:#1a1a1a;color:#fff;border-radius:4px">turn 1</span><span style="font-size:13px;color:#626975">Трей Windows 11: <a href="#1a">1a</a> контекстное меню по правому клику (подменю модуля открыто) · <a href="#1b">1b</a> состояния иконки, тултип, подменю «Не беспокоить» · <a href="#1c">1c</a> флайаут по левому клику — вариант вместо показа окна.</span></div>
+
+<div id="1a" style="position:relative;width:1100px;height:640px;border-radius:12px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#16304a 0%,#0b1626 55%,#070c16 100%);font-family:'Segoe UI','IBM Plex Sans',system-ui,sans-serif">
+<a href="#1a" style="position:absolute;left:16px;top:14px;font:600 10px 'JetBrains Mono',monospace;padding:2px 6px;background:rgba(255,255,255,.12);color:#fff;border-radius:4px;text-decoration:none">1a</a>
+<div style="position:absolute;left:16px;top:38px;font-size:11px;color:#9AA1AC">Правый клик по иконке · тёмная тема · 100 %</div>
+<div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(32,32,32,.94);border-top:1px solid rgba(255,255,255,.08);display:flex;align-items:center;padding:0 10px 0 14px;gap:6px;color:#fff;font-size:12px">
+<span style="width:26px;height:26px;border-radius:5px;background:#4CC2FF;opacity:.9;display:block"></span><span style="width:26px;height:26px;border-radius:5px;background:#3a3a3a;display:block"></span><span style="width:26px;height:26px;border-radius:5px;background:#3a3a3a;display:block"></span><span style="width:26px;height:26px;border-radius:5px;background:#3a3a3a;display:block"></span>
+<span style="flex:1"></span>
+<span style="color:#ccc;font-size:11px;padding:0 6px">︿</span>
+<span style="width:24px;height:24px;border-radius:4px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center"><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#E5624F;box-shadow:0 0 4px #E5624F;display:block"></span></span></span></span>
+<span style="width:1px;height:20px;background:rgba(255,255,255,.12);margin:0 6px"></span>
+<span style="width:16px;height:16px;border-radius:3px;background:#8a8a8a;display:block"></span><span style="width:16px;height:16px;border-radius:50%;background:#8a8a8a;display:block;margin:0 4px"></span><span style="width:16px;height:16px;border-radius:3px;background:#8a8a8a;display:block"></span>
+<span style="display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;margin-left:12px;font-size:11.5px"><span>12:41</span><span>06.09.2026</span></span>
+</div>
+
+<div data-screen-label="Контекстное меню трея" style="position:absolute;right:190px;bottom:56px;width:300px;background:#2C2C2C;border:1px solid rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);padding:4px 0;color:#F0F0F0;font-size:14px">
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;font-weight:600;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Открыть Projects control</div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;display:flex;align-items:center;font-size:12.5px;color:#8A8A8A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ summary }}</div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<sc-for list="{{ mods }}" as="m" hint-placeholder-count="8">
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;position:relative;white-space:nowrap;background:{{ m.bg }}" style-hover="background:rgba(255,255,255,.08)">
+<span style="position:absolute;left:10px;top:6px;width:16px;height:16px;display:flex;align-items:center;justify-content:center"><span style="width:8px;height:8px;border-radius:50%;background:{{ m.c }};box-shadow:0 0 5px {{ m.c }};display:block"></span></span>
+<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis">{{ m.name }}</span>
+<span style="font-size:12.5px;color:#A6A6A6">{{ m.hint }}</span>
+<span style="width:6px;height:6px;border-right:1.5px solid #A6A6A6;border-top:1.5px solid #A6A6A6;transform:rotate(45deg);margin-right:-2px;display:block"></span>
+</div>
+</sc-for>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="flex:1">Уведомления</span><span style="font-size:12.5px;color:#A6A6A6">{{ attnTotal }}</span></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="flex:1">Не беспокоить</span><span style="font-size:12.5px;color:#A6A6A6">{{ dndLabel }}</span><span style="width:6px;height:6px;border-right:1.5px solid #A6A6A6;border-top:1.5px solid #A6A6A6;transform:rotate(45deg);margin-right:-2px;display:block"></span></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Проверить всё сейчас</div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;position:relative;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="position:absolute;left:12px;top:5px;font-size:13px;color:#F0F0F0">✓</span>Запуск при входе в Windows</div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Настройки…</div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Выход</div>
+</div>
+
+<div data-screen-label="Подменю модуля" style="position:absolute;right:486px;bottom:84px;width:336px;background:#2C2C2C;border:1px solid rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);padding:4px 0;color:#F0F0F0;font-size:14px">
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;display:flex;align-items:center;position:relative;font-size:12.5px;color:#8A8A8A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"><span style="position:absolute;left:10px;top:6px;width:16px;height:16px;display:flex;align-items:center;justify-content:center"><span style="width:8px;height:8px;border-radius:50%;background:#E5624F;display:block"></span></span>Нет связи с Telegram · 3 сут · 37 720 попыток</div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;font-weight:600;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Открыть модуль</div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="flex:1">События</span><span style="font-size:12.5px;color:#A6A6A6">1 новое</span></div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="flex:1">Перезапустить…</span><span style="font-size:12.5px;color:#A6A6A6">сторож поднимет ~90 с</span></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;display:flex;align-items:center;gap:10px;color:#8A8A8A;white-space:nowrap"><span style="flex:1">Остановить…</span><span style="font-size:12.5px">нет агента · только чтение</span></div>
+<div style="height:1px;background:rgba(255,255,255,.1);margin:4px 8px"></div>
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)">Скопировать статус</div>
+</div>
+</div>
+
+<div style="display:flex;gap:20px;flex-wrap:wrap;align-items:flex-start">
+<div id="1b" style="width:380px;display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:baseline;gap:8px"><a href="#1b" style="font:600 10px 'JetBrains Mono',monospace;padding:2px 6px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none">1b</a><span style="font-weight:600;font-size:14px">Иконка, тултип, «Не беспокоить»</span></div>
+<div style="background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:12px">
+<div style="font-size:12px;color:#626975">Точка иконки = худший статус среди модулей. Меняется только при смене статуса, не чаще раза в 5 с. Бейджей у трея нет — счётчик живёт в тултипе и меню.</div>
+<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px">
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 6px;border-radius:8px;background:rgba(32,32,32,.94)"><span style="width:32px;height:32px;display:grid;grid-template-columns:14px 14px;grid-template-rows:14px 14px;gap:4px"><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:13px;height:13px;border-radius:50%;background:#E5624F;box-shadow:0 0 8px #E5624F;display:block"></span></span></span><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#E5624F;box-shadow:0 0 4px #E5624F;display:block"></span></span></span><span style="font-size:10.5px;color:#C9CDD3;text-align:center;line-height:1.3">сбой<br><span style="font-family:'JetBrains Mono',monospace;color:#626975">#E5624F</span></span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 6px;border-radius:8px;background:rgba(32,32,32,.94)"><span style="width:32px;height:32px;display:grid;grid-template-columns:14px 14px;grid-template-rows:14px 14px;gap:4px"><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:13px;height:13px;border-radius:50%;background:#E3A63A;box-shadow:0 0 8px #E3A63A;display:block"></span></span></span><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#E3A63A;box-shadow:0 0 4px #E3A63A;display:block"></span></span></span><span style="font-size:10.5px;color:#C9CDD3;text-align:center;line-height:1.3">деградация · подозрение<br><span style="font-family:'JetBrains Mono',monospace;color:#626975">#E3A63A</span></span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 6px;border-radius:8px;background:rgba(32,32,32,.94)"><span style="width:32px;height:32px;display:grid;grid-template-columns:14px 14px;grid-template-rows:14px 14px;gap:4px"><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:13px;height:13px;border-radius:50%;background:#4CC38A;box-shadow:0 0 8px #4CC38A;display:block"></span></span></span><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#4CC38A;box-shadow:0 0 4px #4CC38A;display:block"></span></span></span><span style="font-size:10.5px;color:#C9CDD3;text-align:center;line-height:1.3">всё в сети<br><span style="font-family:'JetBrains Mono',monospace;color:#626975">#4CC38A</span></span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px;padding:12px 6px;border-radius:8px;background:rgba(32,32,32,.94)"><span style="width:32px;height:32px;display:grid;grid-template-columns:14px 14px;grid-template-rows:14px 14px;gap:4px"><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="background:#7C8CF8;border-radius:3px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:13px;height:13px;border-radius:50%;background:#6B7280;display:block"></span></span></span><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#6B7280;display:block"></span></span></span><span style="font-size:10.5px;color:#C9CDD3;text-align:center;line-height:1.3">все остановлены<br><span style="font-family:'JetBrains Mono',monospace;color:#626975">#6B7280</span></span></div>
+</div>
+</div>
+<div style="background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:10px">
+<div style="font-size:12px;color:#626975">Тултип при наведении · до 127 символов, три строки</div>
+<div data-screen-label="Тултип трея" style="align-self:flex-start;background:#2C2C2C;border:1px solid rgba(255,255,255,.09);border-radius:4px;box-shadow:0 4px 14px rgba(0,0,0,.4);padding:6px 9px;font-family:'Segoe UI','IBM Plex Sans',system-ui,sans-serif;font-size:12px;line-height:1.45;color:#F0F0F0"><div style="font-weight:600">Projects control</div><div>{{ tipSummary }}</div><div style="color:#A6A6A6">Обновлено 12:41 · {{ attnTotal }} в уведомлениях</div></div>
+</div>
+<div style="background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:10px;padding:16px 18px;display:flex;flex-direction:column;gap:10px">
+<div style="font-size:12px;color:#626975">Подменю «Не беспокоить» · радио. Тосты не показываются, копятся в центре уведомлений; иконка не меняется, в шапке меню появляется «тихо до …». «До утра» = тихие часы из Настроек.</div>
+<div data-screen-label="Подменю Не беспокоить" style="align-self:flex-start;width:240px;background:#2C2C2C;border:1px solid rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.5);padding:4px 0;font-family:'Segoe UI','IBM Plex Sans',system-ui,sans-serif;font-size:14px;color:#F0F0F0">
+<sc-for list="{{ dndItems }}" as="d" hint-placeholder-count="4">
+<div style="height:28px;margin:0 4px;padding:0 12px 0 36px;border-radius:4px;display:flex;align-items:center;gap:10px;position:relative;white-space:nowrap" style-hover="background:rgba(255,255,255,.08)"><span style="position:absolute;left:14px;top:11px;width:6px;height:6px;border-radius:50%;background:#F0F0F0;display:{{ d.mark }}"></span><span style="flex:1">{{ d.label }}</span><span style="font-size:12.5px;color:#A6A6A6">{{ d.hint }}</span></div>
+</sc-for>
+</div>
+</div>
+</div>
+
+<div id="1c" style="display:flex;flex-direction:column;gap:12px">
+<div style="display:flex;align-items:baseline;gap:8px"><a href="#1c" style="font:600 10px 'JetBrains Mono',monospace;padding:2px 6px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none">1c</a><span style="font-weight:600;font-size:14px">Флайаут по левому клику — вариант</span><span style="font-size:12px;color:#626975">вместо показа окна: «взглянуть и закрыть»</span></div>
+<div style="position:relative;width:480px;height:560px;border-radius:12px;overflow:hidden;background:radial-gradient(120% 90% at 20% 0%,#16304a 0%,#0b1626 55%,#070c16 100%);font-family:'Segoe UI','IBM Plex Sans',system-ui,sans-serif">
+<div style="position:absolute;left:0;right:0;bottom:0;height:48px;background:rgba(32,32,32,.94);border-top:1px solid rgba(255,255,255,.08);display:flex;align-items:center;justify-content:flex-end;padding:0 10px;gap:6px;color:#fff;font-size:12px">
+<span style="color:#ccc;font-size:11px;padding:0 6px">︿</span>
+<span style="width:24px;height:24px;border-radius:4px;background:rgba(255,255,255,.1);display:flex;align-items:center;justify-content:center"><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#E5624F;box-shadow:0 0 4px #E5624F;display:block"></span></span></span></span>
+<span style="width:1px;height:20px;background:rgba(255,255,255,.12);margin:0 6px"></span>
+<span style="width:16px;height:16px;border-radius:3px;background:#8a8a8a;display:block"></span><span style="width:16px;height:16px;border-radius:50%;background:#8a8a8a;display:block;margin:0 4px"></span><span style="width:16px;height:16px;border-radius:3px;background:#8a8a8a;display:block"></span>
+<span style="display:flex;flex-direction:column;align-items:flex-end;line-height:1.25;margin-left:12px;font-size:11.5px"><span>12:41</span><span>06.09.2026</span></span>
+</div>
+<div data-screen-label="Флайаут трея" style="position:absolute;right:12px;bottom:56px;width:360px;background:#202020;border:1px solid rgba(255,255,255,.09);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.55);color:#F0F0F0;display:flex;flex-direction:column;overflow:hidden">
+<div style="display:flex;align-items:center;gap:10px;padding:14px 16px 10px"><span style="width:16px;height:16px;display:grid;grid-template-columns:7px 7px;grid-template-rows:7px 7px;gap:2px;flex:none"><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="background:#7C8CF8;border-radius:1.5px;display:block"></span><span style="display:flex;align-items:center;justify-content:center"><span style="width:7px;height:7px;border-radius:50%;background:#E5624F;display:block"></span></span></span><div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:600">Projects control</div><div style="font-size:12px;color:#A6A6A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ summary }}</div></div><span style="font-size:12px;padding:5px 10px;border-radius:4px;background:rgba(255,255,255,.08);white-space:nowrap" style-hover="background:rgba(255,255,255,.14)">Открыть окно</span></div>
+<div style="display:flex;flex-direction:column;padding:0 6px">
+<sc-for list="{{ mods }}" as="m" hint-placeholder-count="8">
+<div style="display:grid;grid-template-columns:8px 1fr auto;gap:12px;align-items:center;padding:7px 10px;border-radius:4px" style-hover="background:rgba(255,255,255,.06)">
+<span style="width:8px;height:8px;border-radius:50%;background:{{ m.c }};display:block"></span>
+<span style="display:flex;flex-direction:column;min-width:0"><span style="font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ m.name }}</span><span style="font-size:11.5px;color:#A6A6A6;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ m.text }} · {{ m.detail }}</span></span>
+<span style="display:flex;align-items:center;gap:8px"><span style="display:{{ m.attnD }};font-size:10.5px;padding:1px 6px;border-radius:99px;background:rgba(227,166,58,.18);color:#E3A63A">{{ m.attn }}</span><span style="font-size:11px;color:#8A8A8A;font-family:'JetBrains Mono',monospace">{{ m.t }}</span></span>
+</div>
+</sc-for>
+</div>
+<div style="display:flex;align-items:center;gap:14px;padding:10px 16px;margin-top:6px;border-top:1px solid rgba(255,255,255,.08);font-size:12px;color:#C9CDD3;white-space:nowrap"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis" style-hover="color:#fff">Уведомления · {{ attnTotal }}</span><span style-hover="color:#fff">Тихо: {{ dndLabel }}</span><span style-hover="color:#fff">Настройки</span></div>
+</div>
+</div>
+</div>
+</div>
+
+<div style="max-width:1100px;font-size:12px;line-height:1.55;color:rgba(0,0,0,.6);display:grid;grid-template-columns:120px 1fr;gap:4px 16px">
+<span style="color:rgba(0,0,0,.4)">Клики</span><span>Левый и двойной — показать/сфокусировать окно на последнем экране. Правый — меню <a href="#1a">1a</a>. Закрытие окна ✕ уводит в трей, если включено «Сворачивать в трей»; «Выход» есть только в меню — он останавливает опрос и уведомления, сторожа проектов продолжают работать сами.</span>
+<span style="color:rgba(0,0,0,.4)">Меню</span><span>Собирается в момент открытия из текущего снимка; в шапке — сводка и время опроса. Порядок модулей как в сайдбаре (мышечная память); статус — иконкой 16 px в левой колонке и словом в правой. Жирный пункт — действие по умолчанию (Enter). Многоточие — будет диалог подтверждения в окне: действий без подтверждения из трея нет. «Проверить всё сейчас» — внеочередной опрос, пока идёт — пункт задизейблен «Проверяю…».</span>
+<span style="color:rgba(0,0,0,.4)">Подменю модуля</span><span>Статус-строка · Открыть модуль · События (N новых) · Перезапустить… · Остановить… · Скопировать статус (одна строка текста для чата). Недоступные действия не скрываем, а дизейблим с причиной в правой колонке: «нет агента», «только чтение».</span>
+<span style="color:rgba(0,0,0,.4)">Иконка · тултип</span><span>Четыре варианта tray-*.png по худшему статусу (<a href="#1b">1b</a>), смена не чаще раза в 5 с. Тултип — имя, сводка, время и счётчик непрочитанных; ≤ 127 символов.</span>
+<span style="color:rgba(0,0,0,.4)">Ограничения</span><span>Нативное меню Tauri/muda: текст, иконка 16 px, чек и радио, подменю, разделители, disabled. Нет цветного текста, бейджей и тултипов на пунктах. Если правая колонка (текст после табуляции) окажется недоступна — статус пишем в самом пункте через « · ».</span>
+<span style="color:rgba(0,0,0,.4)">Флайаут</span><span><a href="#1c">1c</a> — альтернатива окну по левому клику: тот же список, что в меню, плюс причина статуса и время; открывается как системные флайауты, закрывается кликом вне. Имеет смысл, если основной сценарий — «взглянуть и закрыть», а не работать в окне.</span>
+</div>
+</section>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;sortBySeverity&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Меню&quot;},&quot;dnd&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;off&quot;,&quot;1h&quot;,&quot;4h&quot;,&quot;morning&quot;],&quot;default&quot;:&quot;off&quot;,&quot;tsType&quot;:&quot;'off'|'1h'|'4h'|'morning'&quot;,&quot;section&quot;:&quot;Меню&quot;}}">
+const S={ok:{c:'#4CC38A',hint:'в сети',rank:3},degraded:{c:'#F08A3E',hint:'деградация',rank:1},suspect:{c:'#E3A63A',hint:'подозрение',rank:2},err:{c:'#E5624F',hint:'сбой',rank:0},idle:{c:'#6B7280',hint:'остановлен',rank:4}};
+const MODS=[
+ {id:'print',name:'Print Studio',s:'ok',text:'В сети',detail:'/health ok · polling жив',t:'12:40',attn:0},
+ {id:'cherry',name:'Cherry Quarter',s:'suspect',text:'Подозрение',detail:'лог bot молчит 47 мин',t:'11:53',attn:1},
+ {id:'ha',name:'Home Assistant',s:'degraded',text:'Работает с проблемами',detail:'off-site бэкап падает с 26.08',t:'12:02',attn:1},
+ {id:'opentodo',name:'OpenTodo',s:'err',text:'Синхронизация не работает',detail:':8765 не слушает · Drive-токен мёртв',t:'12:41',attn:2},
+ {id:'vpn',name:'VPN',s:'ok',text:'Туннель жив',detail:'сертификат 8443 через 4 дн',t:'12:30',attn:0},
+ {id:'umedia',name:'UmediaPlus',s:'ok',text:'В сети',detail:'ТВ смотрит S01E03',t:'12:31',attn:0},
+ {id:'infobrain',name:'INFOBRAIN · ROAMit',s:'idle',text:'Остановлен',detail:'kill_servers.bat · вчера 18:20',t:'вчера',attn:0},
+ {id:'parking',name:'Бот паркинга 7.57',s:'err',text:'Нет связи с Telegram',detail:'3 сут · 37 720 попыток',t:'12:41',attn:1}
+];
+const DND=[{id:'off',label:'Выкл',hint:''},{id:'1h',label:'На 1 час',hint:'до 13:41'},{id:'4h',label:'На 4 часа',hint:'до 16:41'},{id:'morning',label:'До утра',hint:'до 08:00 · тихие часы'}];
+const plural=(n,f)=>{const a=n%100,b=a%10;return f[(a>10&&a<20)?2:(b>1&&b<5)?1:(b===1?0:2)]};
+class Component extends DCLogic {
+  renderVals(){
+    const dnd=this.props.dnd||'off';
+    const list=this.props.sortBySeverity?[...MODS].sort((a,b)=>S[a.s].rank-S[b.s].rank):MODS;
+    const mods=list.map(m=>({...m,c:S[m.s].c,hint:S[m.s].hint,bg:m.id==='parking'?'rgba(255,255,255,.08)':'transparent',attnD:m.attn?'inline-flex':'none'}));
+    const n=k=>MODS.filter(m=>m.s===k).length, parts=[];
+    if(n('err'))parts.push(`${n('err')} ${plural(n('err'),['сбой','сбоя','сбоев'])}`);
+    if(n('degraded'))parts.push(`${n('degraded')} деградация`);
+    if(n('suspect'))parts.push(`${n('suspect')} подозрение`);
+    const total=MODS.reduce((a,m)=>a+m.attn,0), d=DND.find(x=>x.id===dnd)||DND[0], until=d.hint.split(' ·')[0];
+    const tipSummary=parts.join(' · ')||'все в сети';
+    return {mods,tipSummary,summary:`${tipSummary} · опрос 12:41${dnd!=='off'?' · тихо '+until:''}`,attnTotal:`${total} ${plural(total,['новое','новых','новых'])}`,dndItems:DND.map(x=>({...x,mark:x.id===dnd?'block':'none'})),dndLabel:dnd==='off'?'выкл':until};
+  }
+}
+</script>
+</body>
+</html>

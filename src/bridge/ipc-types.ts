@@ -13,6 +13,7 @@ export type { CoreMessageBody } from './ipc/CoreMessageBody';
 export type { Counter } from './ipc/Counter';
 export type { Data } from './ipc/Data';
 export type { DataTable } from './ipc/DataTable';
+export type { DndMode } from './ipc/DndMode';
 export type { EditView } from './ipc/EditView';
 export type { EncodingView } from './ipc/EncodingView';
 export type { Event } from './ipc/Event';

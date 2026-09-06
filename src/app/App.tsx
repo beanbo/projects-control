@@ -20,7 +20,11 @@ export default function App() {
     // Навигация из меню трея.
     let un: (() => void) | undefined;
     void import('@tauri-apps/api/event')
-      .then(({ listen }) => listen<string>('pc:navigate', (e) => { if (e.payload === 'settings') useStore.getState().navigate({ kind: 'settings' }); }))
+      .then(({ listen }) => listen<string>('pc:navigate', (e) => {
+        const s = useStore.getState();
+        if (e.payload === 'settings') s.navigate({ kind: 'settings' });
+        else if (e.payload === 'notifications') { s.navigate({ kind: 'overview' }); s.toggleNotif(); }
+      }))
       .then((f) => { un = f; })
       .catch(() => {});
     return () => un?.();

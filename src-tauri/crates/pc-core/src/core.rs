@@ -242,6 +242,12 @@ impl Core {
                     let _ = e.tx.send(ActorMsg::PollNow).await;
                 }
             }
+            CoreIn::RefreshAll { reply } => {
+                for e in self.actors.values() {
+                    let _ = e.tx.send(ActorMsg::PollNow).await;
+                }
+                let _ = reply.send(());
+            }
             CoreIn::SetHidden(h) => {
                 if self.hidden != h {
                     self.hidden = h;

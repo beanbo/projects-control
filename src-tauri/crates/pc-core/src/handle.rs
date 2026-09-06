@@ -17,6 +17,7 @@ pub enum CoreIn {
     MarkRead { ids: Option<Vec<ModuleId>>, reply: oneshot::Sender<()> },
     RescanManifests { reply: oneshot::Sender<()> },
     ModuleRefresh { module_id: ModuleId },
+    RefreshAll { reply: oneshot::Sender<()> },
     RunAction { module_id: ModuleId, action_id: String, confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     ApplyRestart { module_id: ModuleId, confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     PutVar { module_id: ModuleId, name: String, value: String, reply: oneshot::Sender<CmdResult<PutOutcome>> },
@@ -75,6 +76,13 @@ impl CoreHandle {
     pub async fn rescan(&self) {
         let (reply, rx) = oneshot::channel();
         self.send(CoreIn::RescanManifests { reply }).await;
+        let _ = rx.await;
+    }
+
+    /// Внеочередной опрос всех модулей («Проверить всё сейчас» в трее). Ответ — приём команды, не конец опроса.
+    pub async fn refresh_all(&self) {
+        let (reply, rx) = oneshot::channel();
+        self.send(CoreIn::RefreshAll { reply }).await;
         let _ = rx.await;
     }
 

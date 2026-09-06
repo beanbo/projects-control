@@ -1,4 +1,4 @@
-//! Правила показа тостов (§3.10) — чистая функция `decide` из шести проверок по порядку (Specification).
+//! Правила показа тостов (§3.10) — чистая функция `decide` из семи проверок по порядку (Specification).
 
 use std::time::Duration;
 
@@ -64,7 +64,7 @@ fn in_quiet_hours(t: NaiveTime) -> bool {
     h >= 23 || h < 8
 }
 
-/// Шесть проверок по порядку (§3.10). Бюджет `> 5 тостов/мин` → CenterOnly.
+/// Семь проверок по порядку (§3.10 + «не беспокоить»). Бюджет `> 5 тостов/мин` → CenterOnly.
 pub fn decide(i: PolicyInput) -> Decision {
     // 1. seen
     if i.seen {
@@ -82,14 +82,18 @@ pub fn decide(i: PolicyInput) -> Decision {
     if i.settings.quiet_hours && in_quiet_hours(i.now_local) {
         return Decision::CenterOnly;
     }
-    // 5. cooldown по ключу
+    // 5. «не беспокоить» — события копятся в центре, тостов нет (§4 трея)
+    if i.settings.dnd_active(i.now_ms) {
+        return Decision::CenterOnly;
+    }
+    // 6. cooldown по ключу
     if let Some(at) = i.toasted_at {
         let win = cooldown_window(i.synthetic, i.key);
         if !win.is_zero() && i.now_ms.saturating_sub(at) < win.as_millis() as u64 {
             return Decision::CenterOnly;
         }
     }
-    // 6. бюджет
+    // 7. бюджет
     if i.budget.count >= 5 {
         return Decision::CenterOnly;
     }
@@ -101,7 +105,7 @@ mod tests {
     use super::*;
 
     fn factory() -> ToastSettings {
-        ToastSettings { enabled: true, err: true, guard: true, warn: false, biz: false, quiet_hours: true, sound: false }
+        ToastSettings { enabled: true, err: true, guard: true, warn: false, biz: false, quiet_hours: true, sound: false, ..Default::default() }
     }
     fn noon() -> NaiveTime {
         NaiveTime::from_hms_opt(12, 0, 0).unwrap()
@@ -112,6 +116,24 @@ mod tests {
 
     fn base<'a>(settings: &'a ToastSettings, b: &'a BudgetState) -> PolicyInput<'a> {
         PolicyInput { kind: Kind::Err, level: Level::Err, key: "pc:link", synthetic: true, seen: false, phase: Phase::Live, settings, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: b }
+    }
+
+    #[test]
+    fn dnd_holds_toast_in_center() {
+        let mut s = factory();
+        s.dnd = crate::store::settings::DndMode::H1;
+        s.dnd_until_ms = 2_000_000;
+        let b = budget();
+        assert_eq!(decide(base(&s, &b)), Decision::CenterOnly);
+    }
+
+    #[test]
+    fn dnd_expired_lets_toast_through() {
+        let mut s = factory();
+        s.dnd = crate::store::settings::DndMode::H1;
+        s.dnd_until_ms = 900_000; // срок вышел раньше now_ms
+        let b = budget();
+        assert_eq!(decide(base(&s, &b)), Decision::Toast { sound: false });
     }
 
     #[test]
@@ -154,6 +176,7 @@ mod tests {
                 biz: mask & 8 != 0,
                 quiet_hours: false,
                 sound: false,
+                ..Default::default()
             };
             let b = budget();
             let i = PolicyInput { kind: Kind::Sys, level: Level::Ok, key: "pc:status", synthetic: true, seen: false, phase: Phase::Live, settings: &s, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: &b };

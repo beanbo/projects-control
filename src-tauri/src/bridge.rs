@@ -45,8 +45,8 @@ impl OsPort for OsAdapter {
             crate::app::show_main(&app);
         }
     }
-    fn tray(&self, worst: Option<pc_core::Status5>, tooltip: &str) {
-        crate::os::tray::update(worst, tooltip);
+    fn tray(&self, view: &pc_core::ports::TrayView) {
+        crate::os::tray::update(view);
     }
     fn clipboard(&self, text: &str) -> Result<(), String> {
         let mut cb = arboard::Clipboard::new().map_err(|e| e.to_string())?;

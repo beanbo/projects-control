@@ -14,6 +14,22 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+/// «Не беспокоить» (§4): выбранный пункт подменю трея.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[cfg_attr(feature = "ts-export", ts(export))]
+pub enum DndMode {
+    #[default]
+    #[serde(rename = "off")]
+    Off,
+    #[serde(rename = "1h")]
+    H1,
+    #[serde(rename = "4h")]
+    H4,
+    #[serde(rename = "morning")]
+    Morning,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 #[cfg_attr(feature = "ts-export", ts(export))]
@@ -32,11 +48,25 @@ pub struct ToastSettings {
     pub quiet_hours: bool,
     #[serde(default)]
     pub sound: bool,
+    /// Режим «не беспокоить» — что отмечено в подменю трея.
+    #[serde(default)]
+    pub dnd: DndMode,
+    /// Момент окончания «не беспокоить», epoch ms; `0` — выключено.
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(type = "number"))]
+    pub dnd_until_ms: u64,
+}
+
+impl ToastSettings {
+    /// «Не беспокоить» активно на момент `now_ms` (epoch ms). Истёкший срок сам себя выключает.
+    pub fn dnd_active(&self, now_ms: u64) -> bool {
+        self.dnd_until_ms > now_ms
+    }
 }
 
 impl Default for ToastSettings {
     fn default() -> Self {
-        ToastSettings { enabled: true, err: true, guard: true, warn: false, biz: false, quiet_hours: true, sound: false }
+        ToastSettings { enabled: true, err: true, guard: true, warn: false, biz: false, quiet_hours: true, sound: false, dnd: DndMode::Off, dnd_until_ms: 0 }
     }
 }
 

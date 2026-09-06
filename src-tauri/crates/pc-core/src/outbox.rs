@@ -4,10 +4,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use pc_contract::model::{Status, Status5};
+use pc_contract::model::{ActionKind, Status, Status5};
 
 use crate::ids::ModuleId;
-use crate::ports::{OsPort, Sink, SinkHolder};
+use crate::ports::{OsPort, Sink, SinkHolder, TrayAction, TrayModule, TrayView};
 use crate::view::{CoreMessageBody, ModulePatch, ModuleView, Notice, PendingIntent, SectionMask};
 use crate::view_store::ViewStore;
 use crate::store::settings::Settings;
@@ -16,12 +16,12 @@ pub struct Outbox {
     last_sent: HashMap<ModuleId, ModuleView>,
     sink: Arc<SinkHolder>,
     os: Arc<dyn OsPort>,
-    worst_sent: Option<Status5>,
+    tray_sent: TrayView,
 }
 
 impl Outbox {
     pub fn new(os: Arc<dyn OsPort>, sink: Arc<SinkHolder>) -> Outbox {
-        Outbox { last_sent: HashMap::new(), sink, os, worst_sent: None }
+        Outbox { last_sent: HashMap::new(), sink, os, tray_sent: TrayView::default() }
     }
 
     pub fn set_sink(&mut self, sink: Arc<dyn Sink>) {
@@ -115,15 +115,82 @@ impl Outbox {
             .min_by_key(|s| s.rank())
     }
 
+    /// Порядок сайдбара (§5.5): rank asc, attn desc, name asc. Зеркало `order.ts`.
+    fn order_rank(v: &ModuleView) -> u8 {
+        if v.manifest.planned {
+            6
+        } else {
+            v.status.as_ref().map(|s| s.status.rank()).unwrap_or(5)
+        }
+    }
+
+    /// RFC3339 → локальные `ЧЧ:ММ`.
+    fn hhmm(ts: Option<&str>) -> Option<String> {
+        let t = chrono::DateTime::parse_from_rfc3339(ts?).ok()?;
+        Some(t.with_timezone(&chrono::Local).format("%H:%M").to_string())
+    }
+
+    fn tray_module(v: &ModuleView) -> TrayModule {
+        let st = v.status.as_ref();
+        let hint = st.map(|s| s.restart_hint.clone()).unwrap_or_default();
+        let actions: Vec<TrayAction> = v
+            .actions
+            .as_deref()
+            .unwrap_or(&[])
+            .iter()
+            .map(|a| TrayAction {
+                id: a.id.clone(),
+                label: a.label.clone(),
+                hint: if a.kind == ActionKind::Primary { hint.clone() } else { String::new() },
+                enabled: true,
+            })
+            .collect();
+        // Причина берётся из того же источника, что и кнопки модуля: список действий агента.
+        let actions_blocked = if !actions.is_empty() {
+            None
+        } else if v.manifest.planned {
+            Some("нет агента".to_string())
+        } else if v.transport.state == crate::view::TransportStatus::Down {
+            Some("нет связи".to_string())
+        } else {
+            Some("только чтение".to_string())
+        };
+        TrayModule {
+            id: v.id.clone(),
+            name: v.manifest.name.clone(),
+            status: st.map(|s| s.status),
+            status_text: st.map(|s| s.status_text.clone()).unwrap_or_default(),
+            status_detail: st.map(|s| s.status_detail.clone()).unwrap_or_default(),
+            attn: v.attn.count,
+            polled_at: Self::hhmm(v.transport.last_ok.as_deref()),
+            actions,
+            actions_blocked,
+        }
+    }
+
+    /// Снимок для трея по `last_sent` — то же, что видит UI (§3.6).
+    fn tray_view(&self) -> TrayView {
+        let mut list: Vec<&ModuleView> = self.last_sent.values().collect();
+        list.sort_by(|a, b| {
+            Self::order_rank(a)
+                .cmp(&Self::order_rank(b))
+                .then_with(|| b.attn.count.cmp(&a.attn.count))
+                .then_with(|| a.manifest.name.cmp(&b.manifest.name))
+        });
+        let polled_at = Self::hhmm(list.iter().filter_map(|v| v.transport.last_ok.as_deref()).max());
+        TrayView {
+            modules: list.iter().map(|v| Self::tray_module(v)).collect(),
+            worst: self.worst(),
+            attn_total: list.iter().map(|v| v.attn.count).sum(),
+            polled_at,
+        }
+    }
+
     fn update_tray(&mut self) {
-        let worst = self.worst();
-        if worst != self.worst_sent {
-            self.worst_sent = worst;
-            let tooltip = match worst {
-                Some(s) => format!("Projects control · {}", s.as_str()),
-                None => "Projects control".to_string(),
-            };
-            self.os.tray(worst, &tooltip);
+        let view = self.tray_view();
+        if view != self.tray_sent {
+            self.tray_sent = view;
+            self.os.tray(&self.tray_sent);
         }
     }
 }
