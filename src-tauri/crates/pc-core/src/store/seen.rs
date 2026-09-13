@@ -138,14 +138,37 @@ fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-/// GC ветки: seen старше 30 дней или сверх 1000 (самые новые), toasted ≤ 100 (§3.10).
+const MONTH_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+/// Предел на ключи агента (§3.10).
+const AGENT_MAX: usize = 1000;
+/// Отдельный предел на синтетические ключи ядра (`pc:*`).
+const SYNTH_MAX: usize = 200;
+
+/// Синтетический ли ключ: `seen_key` — это `ts|key`, у ядра `key` начинается с `pc:`.
+fn is_synthetic(seen_key: &str) -> bool {
+    seen_key.split_once('|').is_some_and(|(_, key)| key.starts_with("pc:"))
+}
+
+/// GC ветки: seen старше 30 дней, ключи агента ≤ 1000, ключи ядра ≤ 200, toasted ≤ 100 (§3.10).
+///
+/// Две корзины, а не одна: общий предел означал, что «мигающий» модуль за сутки вытесняет
+/// из дедупа всю настоящую историю агента. Замер 12.09.2026: у самого разговорчивого модуля
+/// в файле лежал ровно предел ключей, а самый старый из них был двухсуточной давности —
+/// остальное съели смены статуса и прочие служебные записи. Событие старше этой глубины
+/// пульт считает новым и может показать тостом повторно.
 fn gc_module(m: &mut ModuleSeen, now: u64) {
-    const MONTH_MS: u64 = 30 * 24 * 60 * 60 * 1000;
-    if m.seen.len() > 1000 || m.seen.values().any(|&r| now.saturating_sub(r) > MONTH_MS) {
-        let mut kept: Vec<(String, u64)> = m.seen.iter().filter(|(_, &r)| now.saturating_sub(r) <= MONTH_MS).map(|(k, v)| (k.clone(), *v)).collect();
-        kept.sort_by(|a, b| b.1.cmp(&a.1));
-        kept.truncate(1000);
-        m.seen = kept.into_iter().collect();
+    if m.seen.len() > AGENT_MAX || m.seen.values().any(|&r| now.saturating_sub(r) > MONTH_MS) {
+        let (mut synth, mut agent): (Vec<(String, u64)>, Vec<(String, u64)>) = m
+            .seen
+            .iter()
+            .filter(|(_, &r)| now.saturating_sub(r) <= MONTH_MS)
+            .map(|(k, v)| (k.clone(), *v))
+            .partition(|(k, _)| is_synthetic(k));
+        for (bucket, cap) in [(&mut agent, AGENT_MAX), (&mut synth, SYNTH_MAX)] {
+            bucket.sort_by(|a, b| b.1.cmp(&a.1));
+            bucket.truncate(cap);
+        }
+        m.seen = agent.into_iter().chain(synth).collect();
     }
     if m.toasted.len() > 100 {
         let mut kept: Vec<(String, u64)> = m.toasted.iter().map(|(k, v)| (k.clone(), *v)).collect();
@@ -169,6 +192,23 @@ mod tests {
         assert_eq!(m.seen.len(), 1000);
         assert!(m.seen.contains_key("k1499"));
         assert!(!m.seen.contains_key("k0"));
+    }
+
+    #[test]
+    fn gc_keeps_agent_history_when_core_events_flood() {
+        // 900 настоящих событий агента и 5000 смен статуса: история агента должна уцелеть.
+        let mut m = ModuleSeen::default();
+        for i in 0..900u64 {
+            m.seen.insert(format!("2026-09-01T00:00:00Z|#{i}"), 1_000_000 + i);
+        }
+        for i in 0..5000u64 {
+            m.seen.insert(format!("2026-09-10T00:00:{i:02}Z|pc:status"), 2_000_000 + i);
+        }
+        gc_module(&mut m, 2_100_000);
+        let agent = m.seen.keys().filter(|k| !is_synthetic(k)).count();
+        let synth = m.seen.keys().filter(|k| is_synthetic(k)).count();
+        assert_eq!(agent, 900, "ключи агента вытеснять нельзя");
+        assert_eq!(synth, SYNTH_MAX);
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod breaker;
 pub mod config;
 pub mod core;
 pub mod err;
+pub mod flap;
 pub mod handle;
 pub mod ids;
 pub mod io;

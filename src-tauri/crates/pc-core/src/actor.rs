@@ -32,6 +32,10 @@ use crate::view_store::ViewStore;
 
 const RING_MAX: usize = 300;
 
+/// Пауза перед повторной пробой статуса. Отказы идут пачками по несколько секунд,
+/// но держать полосу пула дольше нельзя — одна короткая попытка.
+const POLL_RETRY_PAUSE: Duration = Duration::from_millis(800);
+
 pub enum ActorMsg {
     PollNow,
     Tick(Section),
@@ -121,6 +125,8 @@ pub struct ModuleActor {
     seen: std::collections::BTreeMap<String, u64>,
     toasted: std::collections::BTreeMap<String, u64>,
     started: Instant,
+    // «мигание» статуса (§3.3): гистерезис и окно подтверждённых смен
+    gate: crate::flap::StatusGate,
 }
 
 fn now_ms() -> u64 {
@@ -174,6 +180,7 @@ impl ModuleActor {
             restarts,
             contract_lints: HashMap::new(),
             section_state: HashMap::new(),
+            gate: crate::flap::StatusGate::default(),
         };
         (actor, tx)
     }
@@ -322,8 +329,21 @@ impl ModuleActor {
             return;
         }
         let Some(permit) = self.acquire(self.lane()).await else { return };
-        let t0 = Instant::now();
-        let res = self.transport.status(self.cx(self.lane(), 2500)).await;
+        let mut t0 = Instant::now();
+        let mut res = self.transport.status(self.cx(self.lane(), 2500)).await;
+        // Одиночный обрыв соединения — не повод считать агента упавшим. Замер 10.09.2026 на
+        // машине владельца: 4,5 % отказов на заведомо живом сервере, мгновенный RST или молчание
+        // до таймаута, причём рвутся все агенты разом, на разных портах и в разных процессах.
+        // Одна повторная попытка убирает почти все ложные обрывы; настоящее зависание тем
+        // и отличается, что повтор его не спасает.
+        if matches!(&res, Err(e) if matches!(e.kind, ErrKind::Connect | ErrKind::Timeout)) {
+            tokio::time::sleep(POLL_RETRY_PAUSE).await;
+            t0 = Instant::now();
+            res = self.transport.status(self.cx(self.lane(), 2500)).await;
+            if res.is_ok() {
+                tracing::debug!(module = %self.id, "module.poll_retry_saved");
+            }
+        }
         drop(permit);
         let latency = t0.elapsed().as_millis() as u32;
         match res {
@@ -365,9 +385,19 @@ impl ModuleActor {
             return;
         }
         match self.breaker.on_fail(Instant::now()) {
-            Transition::JustOpened | Transition::Open => {
+            Transition::JustOpened => {
+                tracing::warn!(module = %self.id, kind = ?e.kind, msg = %e.msg, "module.breaker_open");
                 self.tstate = TransportStatus::Down;
                 self.write_breaker_status();
+                self.write_transport();
+            }
+            Transition::Open => {
+                self.tstate = TransportStatus::Down;
+                self.write_breaker_status();
+                self.write_transport();
+            }
+            Transition::Counting(n) => {
+                tracing::debug!(module = %self.id, fails = n, kind = ?e.kind, "module.poll_failed");
                 self.write_transport();
             }
             _ => self.write_transport(),
@@ -880,6 +910,7 @@ impl ModuleActor {
     fn on_link_transition(&mut self, tr: Transition) {
         let recovered = matches!(tr, Transition::JustClosed) || (matches!(tr, Transition::Closed) && self.last.link == Some(Link::Down));
         if recovered {
+            tracing::info!(module = %self.id, "module.link_up");
             self.push_synthetic("pc:link", pc_contract::model::Kind::Sys, pc_contract::model::Level::Ok, crate::texts::AGENT_UP);
             self.last.link = Some(Link::Up);
             self.last.link_since = Some(now_rfc3339());
@@ -892,6 +923,7 @@ impl ModuleActor {
     fn on_link_down(&mut self) {
         if self.last.link != Some(Link::Down) {
             // Обрыв в этой сессии → событие с decide (тост).
+            tracing::warn!(module = %self.id, "module.link_down");
             self.push_synthetic("pc:link", pc_contract::model::Kind::Err, pc_contract::model::Level::Err, crate::texts::AGENT_DOWN);
             self.last.link = Some(Link::Down);
             self.last.link_since = Some(now_rfc3339());
@@ -908,25 +940,39 @@ impl ModuleActor {
             }
         }
     }
+    /// Канал `status` с гистерезисом: смена становится событием только после того, как новое
+    /// значение продержалось несколько опросов подряд, а поток смен у мигающего модуля
+    /// сворачивается в одну сводку. Плитка при этом показывает текущее чтение как есть —
+    /// задержан только рассказ о смене, не сама картина. Правила живут в `crate::flap`.
     fn on_status_channel(&mut self, new: Status5) {
-        match self.last.status {
-            Some(prev) if prev != new => {
-                let (kind, level) = if new.rank() < prev.rank() {
-                    (pc_contract::model::Kind::Guard, if new == Status5::Err { pc_contract::model::Level::Err } else { pc_contract::model::Level::Warn })
-                } else {
-                    (pc_contract::model::Kind::Sys, pc_contract::model::Level::Ok)
-                };
-                self.push_synthetic("pc:status", kind, level, pc_contract::texts::default_status_text(new));
-                self.last.status = Some(new);
-                self.persist_last();
-            }
-            None => {
-                self.last.status = Some(new);
-                self.persist_last();
-            }
-            _ => {}
+        let Some(prev) = self.last.status else {
+            self.last.status = Some(new);
+            self.persist_last();
+            return;
+        };
+        let Some(say) = self.gate.observe(prev, new, mono_ms()) else { return };
+        self.last.status = Some(say.new);
+        self.persist_last();
+        tracing::info!(module = %self.id, from = ?prev, to = ?say.new, "module.status");
+        if let Some(changes) = say.summary {
+            tracing::warn!(module = %self.id, changes, "module.flapping");
+            let text = crate::texts::status_flapping(changes);
+            self.push_synthetic("pc:flap", pc_contract::model::Kind::Guard, pc_contract::model::Level::Warn, &text);
         }
+        // Пока модуль мигает, поштучные события не пишем — в ленте уже висит сводка.
+        // Исключение: переход в `err` рассказываем всегда, иначе сводка о мигании
+        // спрячет настоящую поломку.
+        if say.quiet && say.new != Status5::Err {
+            return;
+        }
+        let (kind, level) = if say.new.rank() < prev.rank() {
+            (pc_contract::model::Kind::Guard, if say.new == Status5::Err { pc_contract::model::Level::Err } else { pc_contract::model::Level::Warn })
+        } else {
+            (pc_contract::model::Kind::Sys, pc_contract::model::Level::Ok)
+        };
+        self.push_synthetic("pc:status", kind, level, pc_contract::texts::default_status_text(say.new));
     }
+
     fn persist_last(&self) {
         self.deps.seen.set_last(&self.id, self.last.clone());
     }

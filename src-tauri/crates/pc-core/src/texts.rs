@@ -6,6 +6,11 @@ pub const INTERNAL_ERROR: &str = "Внутренняя ошибка";
 pub const MODULE_RESTARTED: &str = "модуль перезапущен после внутренней ошибки";
 pub const MODULE_STALLED: &str = "Модуль не отвечает";
 
+/// «статус мигает: N смен за час» — одна сводка вместо потока поштучных смен.
+pub fn status_flapping(changes: usize) -> String {
+    format!("Статус мигает: {changes} смен за час")
+}
+
 /// «агент не отвечает N мин» / «с момента запуска».
 pub fn agent_down_detail(mins: Option<u64>) -> String {
     match mins {

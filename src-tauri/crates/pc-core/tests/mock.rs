@@ -67,7 +67,7 @@ fn write_fixture_id(dir: &Path, id: &str, url: &str) {
     std::fs::write(
         &manifest,
         format!(
-            r#"{{"id":"{id}","name":"{id}","type":"bot","transport":{{"kind":"http","url":"{url}"}},"poll_sec":{{"status":5,"events":60,"data":300}},"logs":[{{"name":"syslog (1,4 ГБ)","path":"C:\\nope\\syslog.log"}}]}}"#
+            r#"{{"id":"{id}","name":"{id}","type":"bot","transport":{{"kind":"http","url":"{url}"}},"poll_sec":{{"status":5,"events":60,"data":300}},"logs":[{{"name":"syslog (1,4 ГБ)"}}]}}"#
         ),
     )
     .unwrap();
@@ -395,18 +395,20 @@ fn settings_update_stale_and_add_path() {
     core.block_on(async { core.handle.shutdown().await });
 }
 
-/// Шаг 4: токен уходит заголовком `X-PC-Token` только модулю с `auth: token` (mock 8181 c MOCK_TOKEN).
+/// Шаг 4: токен уходит заголовком `X-PC-Token` только модулю с `auth: token` (свой mock c MOCK_TOKEN).
+/// Порт нарочно вне реестра модулей владельца: на 8181 слушает настоящий агент,
+/// и тест, не сумев занять порт, молча разговаривал с ним и падал на «без токена — suspect».
 #[test]
 fn token_auth_header() {
     if !reachable() {
         eprintln!("mock не запущен — тест пропущен");
         return;
     }
-    // Отдельный mock с токеном на 8181.
+    // Отдельный mock с токеном на 8199.
     let mock_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../tools/mock-agent.mjs");
     let mut child = match std::process::Command::new("node")
         .arg(mock_path)
-        .env("MOCK_PORT", "8181")
+        .env("MOCK_PORT", "8199")
         .env("MOCK_TOKEN", "sekret")
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -420,7 +422,7 @@ fn token_auth_header() {
     };
     // дождаться подъёма
     for _ in 0..30 {
-        if TcpStream::connect_timeout(&"127.0.0.1:8181".parse().unwrap(), Duration::from_millis(200)).is_ok() {
+        if TcpStream::connect_timeout(&"127.0.0.1:8199".parse().unwrap(), Duration::from_millis(200)).is_ok() {
             break;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -428,7 +430,7 @@ fn token_auth_header() {
 
     let dir = tempfile::tempdir().unwrap();
     let m = dir.path().join("print.json");
-    std::fs::write(&m, r#"{"id":"print","name":"print","type":"bot","transport":{"kind":"http","url":"http://127.0.0.1:8181/print","auth":"token"},"poll_sec":{"status":5}}"#).unwrap();
+    std::fs::write(&m, r#"{"id":"print","name":"print","type":"bot","transport":{"kind":"http","url":"http://127.0.0.1:8199/print","auth":"token"},"poll_sec":{"status":5}}"#).unwrap();
     let p = serde_json::to_string(&m.to_string_lossy()).unwrap();
     std::fs::write(dir.path().join("settings.json"), format!(r#"{{"schema":1,"manifest_paths":[{p}]}}"#)).unwrap();
 
