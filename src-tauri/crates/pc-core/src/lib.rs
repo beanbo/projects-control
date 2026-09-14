@@ -74,7 +74,16 @@ pub fn start(state_dir: PathBuf, os: Arc<dyn OsPort>, sink: Arc<ports::SinkHolde
     let (tx, rx) = tokio::sync::mpsc::channel(256);
 
     let core = core::Core::new(rx, store.clone(), pools, io, client, settings, seen, edits, os, sink, hooks, notices);
-    rt.spawn(core.run());
+    let task = rt.spawn(core.run());
+    // Если задача ядра умерла от паники, с ней уходят все акторы и опрос встаёт целиком, а окно
+    // живёт как ни в чём не бывало. Хотя бы сказать об этом в журнале.
+    rt.spawn(async move {
+        if let Err(e) = task.await {
+            if e.is_panic() {
+                tracing::error!("core.panic");
+            }
+        }
+    });
 
     PcCore { handle: CoreHandle::new(tx), store, rt, _store_thread: store_thread }
 }

@@ -160,6 +160,13 @@ impl Core {
         }
     }
 
+    fn set_hidden(&mut self, h: bool) {
+        if self.hidden != h {
+            self.hidden = h;
+            self.outbox.send(CoreMessageBody::VisibilityChanged { hidden: h });
+        }
+    }
+
     async fn handle(&mut self, msg: CoreIn) {
         match msg {
             CoreIn::Subscribe { sink, reply } => {
@@ -214,7 +221,10 @@ impl Core {
                 let expires_at = chrono::Utc::now().checked_add_signed(chrono::Duration::seconds(30)).unwrap_or_else(chrono::Utc::now).to_rfc3339();
                 let pending = crate::view::PendingIntent { token, intent, expires_at };
                 self.pending_intent = Some(pending.clone());
+                // Окно показывает ОС-адаптер, а признак видимости ядро ставит само: адаптер не может
+                // синхронно обратиться к ядру, мы внутри его задачи.
                 self.os.show_window();
+                self.set_hidden(false);
                 self.outbox.send(CoreMessageBody::UiIntent { pending });
             }
             CoreIn::UiIntentAck { token } => {
@@ -248,12 +258,7 @@ impl Core {
                 }
                 let _ = reply.send(());
             }
-            CoreIn::SetHidden(h) => {
-                if self.hidden != h {
-                    self.hidden = h;
-                    self.outbox.send(CoreMessageBody::VisibilityChanged { hidden: h });
-                }
-            }
+            CoreIn::SetHidden(h) => self.set_hidden(h),
             CoreIn::Shutdown { reply } => {
                 self.shutdown().await;
                 let _ = reply.send(());

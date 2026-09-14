@@ -48,17 +48,22 @@ impl Args {
 pub fn run(args: Args) -> i32 {
     let id = profile::identity();
     let _ = std::fs::create_dir_all(id.log_dir());
-    let _guard = logging::init(id);
+    logging::init(id);
+    logging::install_panic_hook();
     tracing::info!(profile = ?id.profile, aumid = id.aumid, "startup.profile");
     if let Some(module) = args.set_token.as_deref() {
-        return set_token::run(module);
+        let code = set_token::run(module);
+        logging::flush();
+        return code;
     }
     if let Some(name) = args.spike.as_deref() {
         if let Some(code) = spikes::run(name, id) {
             return code;
         }
     }
-    app::run(id, args)
+    let code = app::run(id, args);
+    logging::flush();
+    code
 }
 
 #[cfg(test)]

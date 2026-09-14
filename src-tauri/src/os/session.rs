@@ -14,6 +14,10 @@ unsafe extern "system" fn subclass_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         WM_ENDSESSION => {
             if wparam.0 != 0 {
                 if let Some(app) = crate::app::app_handle() {
+                    // Всё сохранить до ответа: после него Windows вправе убить процесс сразу, и
+                    // `ExitRequested` может не наступить. 13.09.2026 при штатном выключении ПК
+                    // в журнале не осталось даже `session.end`.
+                    crate::app::shutdown_now(&app);
                     crate::app::quit(&app);
                 }
             }

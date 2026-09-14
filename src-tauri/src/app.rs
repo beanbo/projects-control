@@ -21,13 +21,20 @@ static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
 const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
 pub fn show_main(app: &AppHandle) {
+    // Только с потоков оболочки (меню и значок трея, второй экземпляр, активатор тостов): здесь
+    // синхронное ожидание ядра. Из задач ядра звать нельзя, для них есть `show_window_only`.
+    show_window_only(app);
+    if let Some(st) = app.try_state::<AppState>() {
+        st.core.block_on(st.core.handle.set_hidden(false));
+    }
+}
+
+/// Только окно, без обращения к ядру: безопасно звать откуда угодно, в том числе из задач ядра.
+pub fn show_window_only(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-    }
-    if let Some(st) = app.try_state::<AppState>() {
-        st.core.block_on(st.core.handle.set_hidden(false));
     }
 }
 
@@ -44,6 +51,22 @@ pub fn set_minimize_to_tray(v: bool) {
 /// Выход из приложения (меню трея, завершение сеанса) → graceful через `RunEvent::ExitRequested`.
 pub fn quit(app: &AppHandle) {
     app.exit(0);
+}
+
+static SHUT_DOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Остановить ядро и дописать журнал синхронно и один раз. Зовётся из `WM_ENDSESSION`: Windows вправе
+/// убить процесс сразу после ответа на него, так что ждать `ExitRequested` нельзя. И из `ExitRequested`
+/// при обычном выходе. Только с потоков оболочки: внутри синхронное ожидание ядра.
+pub fn shutdown_now(app: &AppHandle) {
+    if SHUT_DOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(st) = app.try_state::<AppState>() {
+        st.core.block_on(st.core.handle.shutdown());
+    }
+    tracing::info!("session.end");
+    crate::logging::flush();
 }
 
 fn to_intent(a: toast_xml::ToastArgs) -> UiIntent {
@@ -248,11 +271,9 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
 
     app.run(|app_handle, event| {
         if let RunEvent::ExitRequested { .. } = event {
-            // Graceful: финальный flush + отмена акторов ≤ 2 с (§3.13).
-            if let Some(st) = app_handle.try_state::<AppState>() {
-                st.core.block_on(st.core.handle.shutdown());
-            }
-            tracing::info!("session.end");
+            // Graceful: финальный flush + отмена акторов ≤ 2 с (§3.13). При завершении сеанса
+            // это уже сделал обработчик WM_ENDSESSION, и повтор ничего не делает.
+            shutdown_now(app_handle);
         }
     });
     0

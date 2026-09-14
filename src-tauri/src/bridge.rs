@@ -41,8 +41,11 @@ pub struct OsAdapter;
 
 impl OsPort for OsAdapter {
     fn show_window(&self) {
+        // Зовётся из задачи ядра, поэтому только окно. Полный показ синхронно ждёт это же ядро, а такое
+        // ожидание изнутри runtime паникует и убивает задачу ядра вместе со всеми акторами.
+        // 14.09.2026 нажатие на тост так остановило опрос всех модулей до перезапуска пульта.
         if let Some(app) = crate::app::app_handle() {
-            crate::app::show_main(&app);
+            crate::app::show_window_only(&app);
         }
     }
     fn tray(&self, view: &pc_core::ports::TrayView) {
