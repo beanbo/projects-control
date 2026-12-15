@@ -16,6 +16,7 @@ pub async fn settings_update(app: tauri::AppHandle, state: State<'_, AppState>, 
     let s = state.core.handle.clone().settings_update(patch, base).await?;
     crate::app::set_minimize_to_tray(s.general.minimize_to_tray);
     crate::app::set_unload_webview(s.general.unload_webview_in_tray);
+    crate::os::updater::set_auto_check(&app, s.general.auto_check_updates);
     crate::os::tray::sync_dnd(&app, &s.toasts);
     // Пробросить настройки фичи тикетов в сервис.
     if let Some(t) = s.features.get("tickets").cloned() {

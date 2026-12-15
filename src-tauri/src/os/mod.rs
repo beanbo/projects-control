@@ -10,6 +10,7 @@ pub mod toast;
 pub mod toast_activator;
 pub mod toast_xml;
 pub mod tray;
+pub mod updater;
 
 /// UTF-16 с завершающим нулём для Win32 API.
 pub fn wide(s: &str) -> Vec<u16> {

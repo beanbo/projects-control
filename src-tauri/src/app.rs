@@ -10,7 +10,7 @@ use pc_core::view::UiIntent;
 use pc_core::ModuleId;
 
 use crate::app_state::AppState;
-use crate::os::{aumid, game_mode, session, toast, toast_activator, toast_xml, tray};
+use crate::os::{aumid, game_mode, session, toast, toast_activator, toast_xml, tray, updater};
 use crate::profile::Identity;
 use crate::Args;
 
@@ -185,6 +185,14 @@ fn read_unload_webview(id: &Identity) -> bool {
         .unwrap_or(true)
 }
 
+fn read_auto_check_updates(id: &Identity) -> bool {
+    std::fs::read_to_string(id.state_dir().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("general").and_then(|g| g.get("auto_check_updates")).and_then(|b| b.as_bool()))
+        .unwrap_or(true)
+}
+
 /// Права переднего плана для всплытия окна из второго экземпляра / трея (§3.13).
 fn allow_foreground() {
     #[allow(non_snake_case)]
@@ -282,6 +290,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             let core = pc_core::start(id.state_dir(), os, sink, vec![tickets.clone()]);
             app.manage(crate::app_state::AppState { core, tickets });
             app.manage(game_mode::GameMode::new(id));
+            app.manage(updater::Updater::new(id, read_auto_check_updates(id)));
 
             // Лёгкое скрытое нативное окно без WebView2: держит цикл событий живым при выгрузке
             // главного окна, принимает WM_ENDSESSION и служит родителем контекстного меню трея.
@@ -311,6 +320,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             }
 
             game_mode::recover_on_start(app.handle());
+            updater::start_background(app.handle());
             let pending: Vec<String> = PENDING_ACTIVATION.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
             for a in pending {
                 on_toast_activated(a);
@@ -372,6 +382,10 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             crate::os::game_mode::game_mode_preview,
             crate::os::game_mode::game_mode_dismiss,
             crate::os::game_mode::game_mode_open_config,
+            crate::os::updater::update_status,
+            crate::os::updater::update_check,
+            crate::os::updater::update_install,
+            crate::os::updater::update_open_release,
             crate::commands::modules::log_tail,
             crate::commands::modules::action_run,
             crate::commands::modules::edits_apply_restart,

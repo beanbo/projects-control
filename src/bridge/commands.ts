@@ -52,6 +52,36 @@ export const gameModePreview = (mode: GameModeKind) => callR<GameTarget[]>('game
 export const gameModeDismiss = () => call('game_mode_dismiss');
 export const gameModeOpenConfig = (mode: GameModeKind) => callR<void>('game_mode_open_config', { mode });
 
+export type UpdatePhase =
+  | 'idle'
+  | 'checking'
+  | 'latest'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'installing'
+  | 'error';
+
+export interface UpdateView {
+  phase: UpdatePhase;
+  current_version: string;
+  latest_version: string | null;
+  release_url: string;
+  asset_name: string | null;
+  asset_bytes: number | null;
+  notes: string;
+  can_install: boolean;
+  last_checked_at: string | null;
+  error: string | null;
+  downloaded_bytes: number;
+  total_bytes: number;
+}
+
+export const updateStatus = () => callR<UpdateView>('update_status');
+export const updateCheck = () => callR<UpdateView>('update_check');
+export const updateInstall = () => callR<void>('update_install');
+export const updateOpenRelease = () => callR<void>('update_open_release');
+
 export const settingsUpdate = (patch: Record<string, unknown>, base: number) => callR<Settings>('settings_update', { patch, base });
 
 export const agentTokenSet = (moduleId: string, token: string) => callR<void>('agent_token_set', { moduleId, token });

@@ -15,7 +15,8 @@ Docs, comments, UI strings and commit messages are in Russian.
 | Dev app | `npm run seed:dev`, `npm run mock`, `npm run tauri:dev` | dev profile, uses `tauri.dev.conf.json`. seed writes `%APPDATA%\ProjectsControl-dev\settings.json` with the `handoff/examples` manifests; skips if it exists |
 | IPC types | `npm run gen:ipc` | `tools/gen-ipc.mjs`: deletes and regenerates `src/bridge/ipc/` + `src/bridge/ipc-types.ts` from ts-rs (feature `ts-export`), then tsc. Run it after changing any exported Rust type; never hand-edit the output |
 | Release | `npm run tauri:build` | release exe + NSIS setup in `src-tauri/target/release/bundle/nsis/Projects control_<v>_x64-setup.exe` |
-| Install | run that setup (`/S` = silent) | currentUser install to `%LOCALAPPDATA%\Projects control\`. Does the installer close the running app? Unverified |
+| Install | `npm run install:local` | tests → build → stops installed app → silent NSIS `/S` → cleans `.bak-*` → launches `--autostart` |
+| Publish | `npm run release:publish` | tests → build → packages `ProjectsControl-Setup-<v>-x64.exe` + `.sha256` → pushes tag + GitHub Release (`beanbo/projects-control`) |
 | Token | `projects-control.exe --set-token <module_id>` | token on stdin → Credential Manager; exit 0 ok, 2 empty, 3 keyring error |
 
 Other flags: `--autostart` (start hidden if minimize-to-tray), `--toast-activated`, `--spike <name>` / `PC_SPIKE`. Env: `PC_PROFILE=dev|release`, `PC_LOG` (EnvFilter, default `info`).
@@ -81,7 +82,7 @@ Other flags: `--autostart` (start hidden if minimize-to-tray), `--toast-activate
   - doc comments cite architecture sections and ADRs, e.g. `(§3.13, ADR-23)`; keep that habit;
   - tracing events are dotted names (`startup.profile`, `module.status`);
   - user-facing text lives in `texts.rs` (in pc-contract, pc-core and the Tauri layer) and in `src/lib/texts.ts`.
-- Commits: one short Russian line, often `Area: what changed` (`Ядро: …`, `Трей: …`, `Дизайн: …`). There is only the `main` branch and no remote.
+- Commits: one short Russian line, often `Area: what changed` (`Ядро: …`, `Трей: …`, `Дизайн: …`). Remote: `https://github.com/beanbo/projects-control`.
 
 ## Deeper docs
 - **Current architecture: `docs/architecture/architecture.md` (v4, 367 KB, very long lines).** Never read it whole: grep `^##`/`^###` and read only the section you need.

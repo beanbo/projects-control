@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Shell } from '@/components/Shell';
 import { useStore } from './store';
 import { connect } from '@/bridge/core';
-import { uiIntentAck } from '@/bridge/commands';
+import { uiIntentAck, updateStatus, type UpdateView } from '@/bridge/commands';
 import { OverviewPage } from '@/features/modules/OverviewPage';
 import { ModulePage } from '@/features/modules/ModulePage';
 import { SettingsPage } from '@/features/settings/SettingsPage';
@@ -17,17 +17,26 @@ export default function App() {
 
   useEffect(() => {
     void connect();
-    // Навигация из меню трея.
-    let un: (() => void) | undefined;
+    void updateStatus().then((u) => useStore.getState().setUpdate(u)).catch(() => {});
+    // Навигация из меню трея и события обновлений.
+    let unNav: (() => void) | undefined;
+    let unUpd: (() => void) | undefined;
     void import('@tauri-apps/api/event')
-      .then(({ listen }) => listen<string>('pc:navigate', (e) => {
-        const s = useStore.getState();
-        if (e.payload === 'settings') s.navigate({ kind: 'settings' });
-        else if (e.payload === 'notifications') { s.navigate({ kind: 'overview' }); s.toggleNotif(); }
-      }))
-      .then((f) => { un = f; })
+      .then(async ({ listen }) => {
+        unNav = await listen<string>('pc:navigate', (e) => {
+          const s = useStore.getState();
+          if (e.payload === 'settings') s.navigate({ kind: 'settings' });
+          else if (e.payload === 'notifications') { s.navigate({ kind: 'overview' }); s.toggleNotif(); }
+        });
+        unUpd = await listen<UpdateView>('pc:update', (e) => {
+          useStore.getState().setUpdate(e.payload);
+        });
+      })
       .catch(() => {});
-    return () => un?.();
+    return () => {
+      unNav?.();
+      unUpd?.();
+    };
   }, []);
 
   // Интент активации тоста: навигация + диалог + подтверждение получения (§3.6).

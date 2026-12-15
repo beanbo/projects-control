@@ -413,6 +413,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         }
     }
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
+    if let Some(ver) = crate::os::updater::available_version(app) {
+        let upd = MenuItem::with_id(app, "update", row("Обновление", &format!("v{ver}")), true, None::<&str>)?;
+        items.push(Box::new(upd));
+    }
     items.push(Box::new(autostart));
     items.push(Box::new(settings));
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
@@ -536,7 +540,7 @@ fn on_menu(app: &AppHandle, id: &str) {
     match id {
         "open" => crate::app::show_main(app),
         "notif" => crate::app::open_route(app, "notifications"),
-        "settings" => crate::app::open_route(app, "settings"),
+        "settings" | "update" => crate::app::open_route(app, "settings"),
         "refresh" => {
             REFRESHING.store(true, Ordering::SeqCst);
             if let Some(st) = app.try_state::<AppState>() {

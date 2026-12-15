@@ -360,3 +360,55 @@
 .settings details[open] > summary > span:first-child::before {
   content: '▾';
 }
+
+.upd__box {
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.upd__status {
+  font-size: 12.5px;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.upd__status--ok { color: var(--ok); }
+.upd__status--err { color: var(--err); }
+.upd__status--info { color: var(--accent); }
+.upd__meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-4);
+}
+.upd__bar {
+  height: 5px;
+  background: var(--bg);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.upd__bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.15s linear;
+}
+.upd__notes {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-3);
+  white-space: pre-wrap;
+  max-height: 140px;
+  overflow-y: auto;
+}
+.upd__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

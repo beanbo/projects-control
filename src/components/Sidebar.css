@@ -17,7 +17,8 @@
 .nav--active { background: var(--accent-bg); color: var(--text); }
 .nav__label { font-weight: 500; white-space: nowrap; }
 .nav__meta { font-family: var(--font-mono); font-size: 11px; color: var(--text-4); white-space: nowrap; }
-.nav__version { font-family: var(--font-mono); font-size: 10px; color: var(--text-4); }
+.nav__version { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 10px; color: var(--text-4); }
+.nav__upd-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 6px var(--ok); display: inline-block; }
 .badge {
   font-family: var(--font-mono); font-size: 10px; padding: 1px 7px; border-radius: var(--radius-badge);
   background: rgba(227,166,58,.16); color: var(--suspect);

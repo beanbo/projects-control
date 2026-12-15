@@ -18,7 +18,10 @@ Dev-сборка (`Projects control (dev)`) и установленная (`Proj
 ```
 npm run tauri:build     # release + NSIS-инсталлятор в src-tauri/target/release/bundle/nsis/
 npm run install:local   # тесты → release-сборка → остановка запущенного → тихая установка → запуск --autostart
+npm run release:publish # тесты → release-сборка → SHA-256 → тег и публикация в GitHub Releases
 ```
+
+Автообновление через GitHub Releases (`beanbo/projects-control`) работает через нативный WinHTTP (системный TLS и авто-прокси, без телеметрии), проверяет SHA-256 перед запуском NSIS `/S` и управляется из Настроек («Обновления»).
 
 Игровой режим и Игровой режим+ доступны из трея и карточки Обзора в установленной сборке.
 Локальные цели задаются файлами `%APPDATA%\ProjectsControl\game-mode-targets.json`

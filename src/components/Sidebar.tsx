@@ -38,8 +38,13 @@ export function Sidebar() {
   const notifOpen = useStore((s) => s.notifOpen);
   const modules = useStore((s) => s.modules);
   const order = useStore((s) => s.order);
+  const update = useStore((s) => s.update);
   const navigate = useStore((s) => s.navigate);
   const toggleNotif = useStore((s) => s.toggleNotif);
+  const hasUpdate = Boolean(
+    update?.latest_version &&
+    (update.phase === 'available' || update.phase === 'downloading' || update.phase === 'verifying' || update.phase === 'installing'),
+  );
 
   const list = order.map((id) => modules[id]).filter(Boolean).sort((a, b) => rankOf(a) - rankOf(b));
   // Модули в планах — список дел: в счётчике модулей и в сводке сторожа не участвуют.
@@ -76,7 +81,10 @@ export function Sidebar() {
       </nav>
       <div className={cx('nav', route.kind === 'settings' && 'nav--active')} onClick={() => navigate({ kind: 'settings' })}>
         <span className="nav__label">{T.settings}</span>
-        <span className="nav__version">v{pkg.version}</span>
+        <span className="nav__version">
+          {hasUpdate && <span className="nav__upd-dot" title={`Доступно обновление v${update?.latest_version}`} />}
+          v{pkg.version}
+        </span>
       </div>
     </aside>
   );

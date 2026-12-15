@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { AgentRow, CoreMessageBody, LogTailView, ModulePatch, ModuleView, Notice, PendingIntent, Settings } from '@/bridge/ipc-types';
+import type { UpdateView } from '@/bridge/commands';
 import type { Route, ModuleTab } from './ui-slice';
 import { reorder } from '@/features/modules/order';
 import { resubscribe } from '@/bridge/core';
@@ -36,8 +37,10 @@ interface State {
   confirm: ConfirmState | null;
   logs: Record<string, LogWindow>;
   featureBump: Record<string, number>;
+  update: UpdateView | null;
   // действия
   applyCoreMessage: (m: CoreMessage) => void;
+  setUpdate: (u: UpdateView) => void;
   navigate: (route: Route) => void;
   openModule: (id: string, tab?: ModuleTab) => void;
   toggleNotif: () => void;
@@ -80,6 +83,9 @@ export const useStore = create<State>()((set, get) => ({
   confirm: null,
   logs: {},
   featureBump: {},
+  update: null,
+
+  setUpdate: (update) => set({ update }),
 
   applyCoreMessage: (m) => {
     const s = get();

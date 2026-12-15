@@ -131,11 +131,13 @@ pub struct GeneralSettings {
     pub minimize_to_tray: bool,
     #[serde(default = "default_true")]
     pub unload_webview_in_tray: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        GeneralSettings { minimize_to_tray: true, unload_webview_in_tray: true }
+        GeneralSettings { minimize_to_tray: true, unload_webview_in_tray: true, auto_check_updates: true }
     }
 }
 

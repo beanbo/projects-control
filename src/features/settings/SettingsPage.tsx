@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '@/app/store';
 import type { AgentRow, Settings } from '@/bridge/ipc-types';
-import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, pickManifestFile, settingsUpdate, toastExample } from '@/bridge/commands';
+import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, pickManifestFile, settingsUpdate, toastExample, updateCheck, updateInstall, updateOpenRelease, type UpdateView } from '@/bridge/commands';
 import { statusColor } from '@/features/modules/model';
 import pkg from '../../../package.json';
 import './SettingsPage.css';
@@ -38,6 +38,8 @@ export function SettingsPage() {
   const settings = useStore((s) => s.settings);
   const agents = useStore((s) => s.agents);
   const modules = useStore((s) => s.modules);
+  const update = useStore((s) => s.update);
+  const setUpdate = useStore((s) => s.setUpdate);
   const showClaude = useStore((s) => Object.values(s.modules).some((m) => m.manifest.features_declared.includes('tickets')));
   const [autostart, setAutostart] = useState(false);
   const [paths, setPaths] = useState('');
@@ -245,6 +247,13 @@ export function SettingsPage() {
               <span className="srow__fixed">фиксировано</span>
             </Row>
           </div>
+          <UpdateCard
+            autoCheck={settings.general.auto_check_updates ?? true}
+            onToggleAuto={(v) => patch({ general: { auto_check_updates: v } })}
+            update={update}
+            onChecked={(u) => setUpdate(u)}
+            onNotice={(msg) => setNotice(msg)}
+          />
         </div>
       </div>
 
@@ -392,6 +401,124 @@ function AgentRowView({ a, onDetach, busy }: { a: AgentRow; onDetach: () => void
         {a.source && <button className="linkbtn" disabled={busy} onClick={onDetach}
           aria-label={`Убрать из пульта · ${a.name}`} title={a.source}>Убрать из пульта</button>}
       </span>
+    </div>
+  );
+}
+
+function fmtMb(bytes: number | null | undefined): string {
+  if (!bytes || bytes <= 0) return '';
+  return `${(bytes / (1024 * 1024)).toFixed(1)} МБ`;
+}
+
+function UpdateCard({
+  autoCheck,
+  onToggleAuto,
+  update,
+  onChecked,
+  onNotice,
+}: {
+  autoCheck: boolean;
+  onToggleAuto: (v: boolean) => void;
+  update: UpdateView | null;
+  onChecked: (u: UpdateView) => void;
+  onNotice: (msg: string) => void;
+}) {
+  const phase = update?.phase ?? 'idle';
+  const busy = phase === 'checking' || phase === 'downloading' || phase === 'verifying' || phase === 'installing';
+  const latest = update?.latest_version ?? null;
+  const pct = update && update.total_bytes > 0
+    ? Math.min(100, Math.round((update.downloaded_bytes / update.total_bytes) * 100))
+    : 0;
+
+  let statusText = 'Нажмите «Проверить сейчас», чтобы свериться с GitHub Releases.';
+  let statusCls = '';
+  if (phase === 'checking') {
+    statusText = 'Проверяю наличие обновлений на GitHub…';
+    statusCls = 'upd__status--info';
+  } else if (phase === 'downloading') {
+    const prog = update && update.total_bytes > 0
+      ? `${fmtMb(update.downloaded_bytes)} / ${fmtMb(update.total_bytes)} (${pct}%)`
+      : fmtMb(update?.downloaded_bytes);
+    statusText = `Скачиваю v${latest} и проверяю SHA-256… ${prog}`.trim();
+    statusCls = 'upd__status--info';
+  } else if (phase === 'verifying') {
+    statusText = 'Проверяю контрольную сумму SHA-256…';
+    statusCls = 'upd__status--info';
+  } else if (phase === 'installing') {
+    statusText = `Устанавливаю v${latest} — приложение обновится и перезапустится…`;
+    statusCls = 'upd__status--info';
+  } else if (phase === 'available' && latest) {
+    const size = fmtMb(update?.asset_bytes);
+    statusText = `Доступна новая версия v${latest}${size ? ` (${size})` : ''}`;
+    statusCls = 'upd__status--ok';
+  } else if (phase === 'latest') {
+    statusText = `Установлена актуальная версия v${update?.current_version ?? pkg.version}`;
+    statusCls = 'upd__status--ok';
+  } else if (phase === 'error' && update?.error) {
+    statusText = update.error;
+    statusCls = 'upd__status--err';
+  }
+
+  const doCheck = () => {
+    updateCheck()
+      .then((u) => onChecked(u))
+      .catch((e: { text?: string }) => onNotice(e?.text ?? 'Не удалось проверить обновления'));
+  };
+
+  const doInstall = () => {
+    if (update && !update.can_install) {
+      updateOpenRelease().catch((e: { text?: string }) => onNotice(e?.text ?? 'Не удалось открыть браузер'));
+      return;
+    }
+    updateInstall().catch((e: { text?: string }) => onNotice(e?.text ?? 'Не удалось запустить установку'));
+  };
+
+  return (
+    <div className="card card--rows">
+      <div className="card__head">
+        <span>Обновления</span>
+        <span className="card__hint">GitHub Releases · v{pkg.version}</span>
+      </div>
+      <Toggle
+        on={autoCheck}
+        onChange={onToggleAuto}
+        label="Проверять обновления автоматически"
+        desc="раз в сутки через GitHub Releases, без телеметрии; проверка SHA-256 перед установкой"
+      />
+      <div className="upd__box">
+        <div className={cx('upd__status', statusCls)}>{statusText}</div>
+        {update?.error && phase !== 'error' && (
+          <div className="upd__status upd__status--err">{update.error}</div>
+        )}
+        {phase === 'downloading' && update && update.total_bytes > 0 && (
+          <div className="upd__bar">
+            <div className="upd__bar-fill" style={{ width: `${pct}%` }} />
+          </div>
+        )}
+        {update?.last_checked_at && (
+          <div className="upd__meta">Последняя проверка: {update.last_checked_at}</div>
+        )}
+        {latest && update?.notes && (
+          <div className="upd__notes sel">{update.notes}</div>
+        )}
+        <div className="upd__actions">
+          <button type="button" className="btn" disabled={busy} onClick={doCheck}>
+            {phase === 'checking' ? 'Проверяю…' : 'Проверить сейчас'}
+          </button>
+          {latest && (
+            <button type="button" className="btn btn--primary" disabled={busy} onClick={doInstall}>
+              {update?.can_install ? `Установить v${latest}` : `Скачать v${latest}`}
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => updateOpenRelease().catch((e: { text?: string }) => onNotice(e?.text ?? 'Не удалось открыть GitHub'))}
+          >
+            Открыть GitHub
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
