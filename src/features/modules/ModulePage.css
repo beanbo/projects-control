@@ -334,6 +334,38 @@
   gap: 12px;
   padding: 12px 18px 10px;
   font-weight: 600;
+  flex-wrap: wrap;
+}
+.dtable__controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.dtable__search {
+  background: var(--bg-input);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-btn);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  font-size: 12px;
+  padding: 3px 8px;
+  width: 170px;
+}
+.dtable__empty {
+  color: var(--text-4);
+  font-style: italic;
+}
+.dtable__cell {
+  cursor: pointer;
+}
+.dtable__cell--copied {
+  background: var(--accent-bg);
+}
+.dtable__copied {
+  margin-left: 6px;
+  color: var(--ok);
+  font-size: 11px;
 }
 .dtable {
   overflow-x: auto;
@@ -672,6 +704,38 @@
   gap: 8px;
   padding: 10px 16px;
   border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.console__toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.console__search {
+  flex: 1;
+  min-width: 0;
+  background: var(--bg-input);
+  border: 1px solid var(--border-2);
+  border-radius: var(--radius-btn);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  padding: 4px 8px;
+}
+.console__matches {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-4);
+  white-space: nowrap;
+}
+.console__footacts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
 }
 .console__gap {
   flex: none;

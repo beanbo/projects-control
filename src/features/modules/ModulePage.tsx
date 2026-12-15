@@ -294,35 +294,83 @@ function StateTab({ m }: { m: ModuleView }) {
 
 function DataTableView({ t }: { t: DataTable }) {
   const [all, setAll] = useState(false);
-  const rows = all ? t.rows : t.rows.slice(0, 4);
+  const [query, setQuery] = useState('');
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const needle = query.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    if (!needle) return t.rows;
+    return t.rows.filter((r) => r.some((cell) => cell.t.toLowerCase().includes(needle)));
+  }, [t.rows, needle]);
+  const rows = needle || all ? filtered : filtered.slice(0, 4);
+  const copyCell = (key: string, text: string) => {
+    if (!text) return;
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopiedKey(key);
+      window.setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1200);
+    }).catch(() => {});
+  };
   return (
     <div className="card card--table">
       <div className="dtable__head">
         <span>{t.title}</span>
-        {t.rows.length > 4 && (
-          <button className="linkbtn" onClick={() => setAll((v) => !v)}>
-            {all ? 'свернуть' : `все (${t.rows.length}) →`}
-          </button>
-        )}
+        <div className="dtable__controls">
+          {t.rows.length > 4 && (
+            <input
+              type="search"
+              className="dtable__search"
+              placeholder="Фильтр строк…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+          {!needle && t.rows.length > 4 && (
+            <button className="linkbtn" onClick={() => setAll((v) => !v)}>
+              {all ? 'свернуть' : `все (${t.rows.length}) →`}
+            </button>
+          )}
+        </div>
       </div>
       <div className="dtable">
         <table>
           <thead>
-            <tr>{t.columns.map((c, i) => <th key={i}>{c}</th>)}</tr>
+            <tr>
+              {t.columns.map((c, i) => (
+                <th key={i} style={t.widths?.[i] ? { width: t.widths[i] } : undefined}>
+                  {c}
+                </th>
+              ))}
+            </tr>
           </thead>
           <tbody>
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={Math.max(1, t.columns.length)} className="dtable__empty">
+                  ничего не найдено
+                </td>
+              </tr>
+            )}
             {rows.map((r, i) => (
               <tr key={i}>
-                {r.map((cell, j) => (
-                  <td key={j} className={cx(cell.mono && 'mono')} style={{ color: cell.level ? statusColor(cell.level) : undefined }}>
-                    {cell.t}
-                    {cell.bar != null && (
-                      <span className="dtable__bar">
-                        <span style={{ width: `${Math.max(0, Math.min(100, cell.bar))}%` }} />
-                      </span>
-                    )}
-                  </td>
-                ))}
+                {r.map((cell, j) => {
+                  const key = `${i}:${j}`;
+                  return (
+                    <td
+                      key={j}
+                      className={cx(cell.mono && 'mono', 'dtable__cell', copiedKey === key && 'dtable__cell--copied')}
+                      style={{ color: cell.level ? statusColor(cell.level) : undefined }}
+                      title={cell.t ? 'Нажмите, чтобы скопировать' : undefined}
+                      onClick={() => copyCell(key, cell.t)}
+                    >
+                      {cell.t}
+                      {copiedKey === key && <span className="dtable__copied">✓</span>}
+                      {cell.bar != null && (
+                        <span className="dtable__bar">
+                          <span style={{ width: `${Math.max(0, Math.min(100, cell.bar))}%` }} />
+                        </span>
+                      )}
+                    </td>
+                  );
+                })}
               </tr>
             ))}
           </tbody>
@@ -559,6 +607,9 @@ function LogConsole({ m }: { m: ModuleView }) {
   const logs = m.manifest.logs;
   const [file, setFile] = useState<string | null>(logs[0] ?? null);
   const [lvl, setLvl] = useState<LevelFilter>('all');
+  const [query, setQuery] = useState('');
+  const [follow, setFollow] = useState(true);
+  const [copied, setCopied] = useState(false);
   const win = useStore((s) => (file ? s.logs[logKey(m.id as string, file)] : undefined));
   const setLogWindow = useStore((s) => s.setLogWindow);
   const prependLog = useStore((s) => s.prependLog);
@@ -570,13 +621,32 @@ function LogConsole({ m }: { m: ModuleView }) {
     logTail(m.id as string, file).then((t) => setLogWindow(m.id as string, t)).catch(() => {});
   }, [m.id, file]);
 
+  const needle = query.trim().toLowerCase();
   const lines = useMemo(() => {
     const all = win?.lines ?? [];
-    return all.filter((l: LogLine) => (lvl === 'all' ? true : lvl === 'err' ? l.level === 'err' : l.level === 'err' || l.level === 'warn'));
-  }, [win, lvl]);
+    return all.filter((l: LogLine) => {
+      const okLvl = lvl === 'all' ? true : lvl === 'err' ? l.level === 'err' : l.level === 'err' || l.level === 'warn';
+      if (!okLvl) return false;
+      if (!needle) return true;
+      return l.text.toLowerCase().includes(needle) || (l.ts ?? '').toLowerCase().includes(needle);
+    });
+  }, [win, lvl, needle]);
+
+  useEffect(() => {
+    if (!follow || !scroller.current) return;
+    scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [lines.length, follow, file]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
+    if (!atBottom && follow) setFollow(false);
+  };
 
   const loadMore = async () => {
     if (!file || !win) return;
+    setFollow(false);
     try {
       const chunk = await logTail(m.id as string, file, win.start);
       const ok = prependLog(m.id as string, chunk);
@@ -584,6 +654,17 @@ function LogConsole({ m }: { m: ModuleView }) {
     } catch {
       /* ignore */
     }
+  };
+
+  const copyVisible = () => {
+    if (lines.length === 0) return;
+    const text = lines
+      .map((l) => `${logTime(l.ts)} ${LVL_LABEL[l.level] ?? ''} ${l.text}${l.repeat > 1 ? ` ×${l.repeat}` : ''}`.trim())
+      .join('\n');
+    void navigator.clipboard?.writeText(text).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }).catch(() => {});
   };
 
   return (
@@ -602,11 +683,27 @@ function LogConsole({ m }: { m: ModuleView }) {
               {{ all: 'все', warn: 'WARN+', err: 'ERR' }[f]}
             </button>
           ))}
+          <button className={cx('chip', follow && 'chip--active')} onClick={() => setFollow((v) => !v)} title="Автопрокрутка к свежим строкам">
+            следить
+          </button>
         </div>
       </div>
+      {win && (
+        <div className="console__toolbar">
+          <input
+            type="search"
+            className="console__search"
+            placeholder="Поиск по загруженному хвосту…"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {needle && <span className="console__matches">{lines.length} из {win.lines.length}</span>}
+        </div>
+      )}
       {win && win.gapBefore != null && <div className="console__gap">пропущено {Math.round(win.gapBefore / 1024)} КБ — лог растёт быстрее обновления</div>}
-      <div className="console__body" ref={scroller}>
+      <div className="console__body" ref={scroller} onScroll={onScroll}>
         {!win && <div className="console__empty">{file ? 'хвост лога не прочитан' : 'в манифесте нет файлов логов'}</div>}
+        {win && lines.length === 0 && <div className="console__empty">по фильтру строк нет</div>}
         {lines.map((l, i) => (
           <div key={i} className={cx('logline', `logline--${l.level}`)}>
             <span className="logline__ts" title={l.ts ?? ''}>{logTime(l.ts)}</span>
@@ -622,11 +719,16 @@ function LogConsole({ m }: { m: ModuleView }) {
             {count(lines.length, NOUNS.line)} · хвост 64 КБ по байтам · {win.encoding.locked ? win.encoding.encoding : 'кодировка не определена (ASCII)'} · размер{' '}
             {win.size >= 1048576 ? `${Math.round(win.size / 1048576)} МБ` : `${Math.max(1, Math.round(win.size / 1024))} КБ`}
           </span>
-          {win.start > 0 && (
-            <button className="linkbtn" onClick={loadMore}>
-              ещё 64 КБ ↑
+          <div className="console__footacts">
+            <button className="linkbtn" disabled={lines.length === 0} onClick={copyVisible}>
+              {copied ? 'скопировано ✓' : 'копировать'}
             </button>
-          )}
+            {win.start > 0 && (
+              <button className="linkbtn" onClick={loadMore}>
+                ещё 64 КБ ↑
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>

@@ -257,6 +257,14 @@ async function checkData() {
     if (!isObj(t) || !Array.isArray(t.columns) || !Array.isArray(t.rows)) {
       add('row_invalid', 'table', 'нужны columns и rows массивами');
     } else {
+      if (t.widths !== undefined && t.widths !== null) {
+        if (!Array.isArray(t.widths)) add('table_width_invalid', 'table.widths', 'ожидался массив');
+        else t.widths.forEach((w, i) => {
+          if (typeof w !== 'string' || !/^(auto|\d+(?:\.\d+)?(px|%|fr|ch|rem))$/.test(w.trim())) {
+            add('table_width_invalid', `table.widths[${i}]`, `«${w}» — ожидалось auto или число с px/%/fr/ch/rem`);
+          }
+        });
+      }
       if (t.rows.length > 50) add('table_truncated', 'table.rows', `${t.rows.length} строк, приложение оставит 50`);
       t.rows.slice(0, 50).forEach((r, i) => {
         if (!Array.isArray(r)) return add('row_invalid', `table.rows[${i}]`);

@@ -556,6 +556,18 @@ pub fn data(raw: &RawData) -> Normalized<Data> {
             let columns: Vec<String> = arr(o.get("columns"))
                 .map(|cols| cols.iter().map(|c| cx.text_or(Some(c), "table.columns", limits::COUNTER)).collect())
                 .unwrap_or_default();
+            let mut widths: Vec<String> = Vec::new();
+            if let Some(ws) = arr(o.get("widths")) {
+                for w in ws.iter().take(columns.len().max(ws.len()).min(32)) {
+                    let s = w.as_str().map(str::trim).unwrap_or("");
+                    if is_safe_width(s) {
+                        widths.push(s.to_string());
+                    } else {
+                        cx.lint_sample("table_width_invalid", "table.widths", s);
+                        widths.push(String::new());
+                    }
+                }
+            }
             let mut rows: Vec<Vec<Cell>> = Vec::new();
             if let Some(rs) = arr(o.get("rows")) {
                 if rs.len() > 50 {
@@ -569,11 +581,27 @@ pub fn data(raw: &RawData) -> Normalized<Data> {
                     rows.push(cells.iter().map(|c| cell(&mut cx, c)).collect());
                 }
             }
-            Some(DataTable { title, columns, rows })
+            Some(DataTable { title, columns, widths, rows })
         }
         None => None,
     };
     Normalized { value: Data { counters, table }, lints: cx.lints }
+}
+
+/// Безопасный токен ширины колонки таблицы: `auto` или число с единицей `px|%|fr|ch|rem` (до 16 символов).
+fn is_safe_width(s: &str) -> bool {
+    if s.is_empty() || s.len() > 16 {
+        return false;
+    }
+    if s == "auto" {
+        return true;
+    }
+    let unit = ["px", "%", "fr", "ch", "rem"].iter().find(|u| s.ends_with(*u));
+    let Some(unit) = unit else { return false };
+    let num = &s[..s.len() - unit.len()];
+    !num.is_empty()
+        && num.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && num.parse::<f32>().map(|v| v.is_finite() && v > 0.0).unwrap_or(false)
 }
 
 fn cell(cx: &mut Ctx, v: &Value) -> Cell {
@@ -736,7 +764,7 @@ mod tests {
     fn data_rules() {
         let rows: Vec<String> = (0..55).map(|i| format!(r#"["r{i}", {{"t":"x","level":"warn","mono":true,"bar":150}}]"#)).collect();
         let raw: RawData = serde_json::from_str(&format!(
-            r#"{{"counters":[{{"label":"A","value":"1","sub":"s","level":"ok"}},"bad"],"table":{{"title":"t","columns":["a","b"],"rows":[{}]}}}}"#,
+            r#"{{"counters":[{{"label":"A","value":"1","sub":"s","level":"ok"}},"bad"],"table":{{"title":"t","columns":["a","b"],"widths":["120px","10px;color:red"],"rows":[{}]}}}}"#,
             rows.join(",")
         ))
         .unwrap();
@@ -744,10 +772,11 @@ mod tests {
         assert_eq!(n.value.counters.len(), 1);
         let t = n.value.table.unwrap();
         assert_eq!(t.rows.len(), 50);
+        assert_eq!(t.widths, vec!["120px".to_string(), String::new()]);
         assert_eq!(t.rows[0][1].bar, Some(100));
         assert_eq!(t.rows[0][1].level, Some(Status5::Idle));
         let c = codes(&n.lints);
-        assert!(c.contains(&"table_truncated") && c.contains(&"counter_invalid") && c.contains(&"cell_level_unknown"));
+        assert!(c.contains(&"table_truncated") && c.contains(&"counter_invalid") && c.contains(&"cell_level_unknown") && c.contains(&"table_width_invalid"));
         let raw2: RawData = serde_json::from_str(r#"{"counters":[],"table":null}"#).unwrap();
         assert_eq!(data(&raw2).value.table, None);
     }

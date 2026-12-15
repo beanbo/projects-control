@@ -238,7 +238,13 @@ ts_export! {
 
 ts_export! {
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct DataTable { pub title: String, pub columns: Vec<String>, pub rows: Vec<Vec<Cell>> }
+    pub struct DataTable {
+        pub title: String,
+        pub columns: Vec<String>,
+        #[serde(default)]
+        pub widths: Vec<String>,
+        pub rows: Vec<Vec<Cell>>,
+    }
 }
 
 ts_export! {

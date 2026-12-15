@@ -208,7 +208,7 @@ PUT с `apply: restart` агент сохраняет в источник и о�
 }
 ```
 
-От трёх до семи счётчиков, одна таблица. Строк в таблице **не больше 50**, лишнее отбрасывается с замечанием `table_truncated`. Ячейка — строка или объект `{ t, level?, mono?, bar? }`, где `bar` от 0 до 100. Вторая таблица не предусмотрена: подробности живут в проекте.
+От трёх до семи счётчиков, одна таблица. Строк в таблице **не больше 50**, лишнее отбрасывается с замечанием `table_truncated`. Необязательное поле `widths` задаёт ширины столбцов (`auto` или число с единицей `px`, `%`, `fr`, `ch`, `rem`); некорректные значения отбрасываются с замечанием `table_width_invalid`. Ячейка — строка или объект `{ t, level?, mono?, bar? }`, где `bar` от 0 до 100. Вторая таблица не предусмотрена: подробности живут в проекте.
 
 ## 9. Тикеты
 
@@ -252,7 +252,7 @@ PUT с `apply: restart` агент сохраняет в источник и о�
 
 **Действия и задания:** `action_label_missing`, `action_kind_unknown`, `action_id_non_ascii`, `confirm_missing`, `job_state_unknown`.
 
-**Данные:** `counter_invalid`, `counter_level_unknown`, `cell_level_unknown`, `row_invalid`, `table_truncated` (больше 50 строк).
+**Данные:** `counter_invalid`, `counter_level_unknown`, `cell_level_unknown`, `row_invalid`, `table_truncated` (больше 50 строк), `table_width_invalid`.
 
 **Логи:** `log_meta_invalid`, `log_text_missing`.
 
