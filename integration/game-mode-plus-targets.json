@@ -1,0 +1,57 @@
+{
+  "schema": 1,
+  "vms": {
+    "all_running": true,
+    "exclude": [],
+    "stop_timeout_sec": 90,
+    "start_timeout_sec": 30,
+    "ready_timeout_sec": 120,
+    "overrides": {}
+  },
+  "docker_wsl": {
+    "enabled": true,
+    "docker_desktop_exe": "C:\\Program Files\\Docker\\Docker\\Docker Desktop.exe",
+    "process_names": [
+      "Docker Desktop",
+      "com.docker.backend",
+      "com.docker.build"
+    ],
+    "wsl_shutdown": true,
+    "stop_timeout_sec": 30
+  },
+  "pause_services": [
+    {
+      "label": "Example HTTP Service",
+      "task_name": "ExampleServiceTask",
+      "task_path": "\\",
+      "pause_file": "%LOCALAPPDATA%\\Example\\service.pause",
+      "service_module": "example.server",
+      "service_port": 18080,
+      "health_path": "/health",
+      "shutdown_path": "/shutdown"
+    }
+  ],
+  "windows_services": [
+    { "name": "WSearch", "label": "Windows Search" },
+    { "name": "SysMain", "label": "SysMain" }
+  ],
+  "scheduled_tasks": [
+    {
+      "label": "Example Periodic Task",
+      "task_name": "ExamplePeriodicTask",
+      "task_path": "\\",
+      "elevated": false,
+      "stop_processes": [],
+      "restart_if_active": false
+    }
+  ],
+  "apps": [
+    {
+      "label": "Example App",
+      "process_names": ["ExampleApp"],
+      "graceful_close": true,
+      "kill_tree": true,
+      "launch": { "kind": "captured_exe" }
+    }
+  ]
+}

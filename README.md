@@ -19,6 +19,11 @@ Dev-сборка (`Projects control (dev)`) и установленная (`Proj
 npm run tauri:build     # release + NSIS-инсталлятор в src-tauri/target/release/bundle/nsis/
 ```
 
+Игровой режим доступен в меню трея установленной сборки. Локальные цели задаются
+файлом `%APPDATA%\ProjectsControl\game-mode-targets.json`
+([настройка этого ПК](integration/game-mode-targets.json)).
+Сторож службы должен учитывать указанный в настройке файл паузы.
+
 Инсталлятор ставит в `%LOCALAPPDATA%\Projects control`, ярлык — в «Пуск» с AUMID и ToastActivatorCLSID.
 
 ## Тесты и типы

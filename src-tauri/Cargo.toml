@@ -44,6 +44,7 @@ tauri-plugin-dialog = "2"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+base64 = "0.22"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
@@ -70,6 +71,9 @@ windows = { version = "0.61", features = [
 
 [features]
 ts-export = ["pc-contract/ts-export", "pc-tail/ts-export", "pc-core/ts-export"]
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [profile.release]
 codegen-units = 1

@@ -4,6 +4,7 @@
 pub mod aumid;
 pub mod autostart;
 pub mod focus;
+pub mod game_mode;
 pub mod session;
 pub mod toast;
 pub mod toast_activator;

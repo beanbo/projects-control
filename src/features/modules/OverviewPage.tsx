@@ -1,12 +1,14 @@
+import { useState } from 'react';
 import { useStore } from '@/app/store';
-import { fmtTime } from '@/lib/format';
 import { summaryText, T } from '@/lib/texts';
 import { STATUS_ORDER, STATUS_LEGEND, statusColor } from './model';
 import { Tile } from './Tile';
+import { GameModeCard } from './GameModeCard';
+import { currentProblems, useCheckClock, type Problem } from './checks';
 import type { ModuleView } from '@/bridge/ipc-types';
 import './OverviewPage.css';
 
-function counts(list: ModuleView[]) {
+function counts(list: ModuleView[], problemsByModule: Record<string, Problem[]>) {
   let err = 0,
     problems = 0,
     ok = 0,
@@ -18,8 +20,8 @@ function counts(list: ModuleView[]) {
       continue;
     }
     const s = m.status?.status;
-    if (s === 'err') err++;
-    else if (s === 'degraded' || s === 'suspect') problems++;
+    if (s === 'err' || problemsByModule[m.id]?.some((p) => p.level === 'err')) err++;
+    else if (s === 'degraded' || s === 'suspect' || problemsByModule[m.id]?.length) problems++;
     else if (s === 'ok') ok++;
     else if (s === 'idle') idle++;
   }
@@ -44,25 +46,34 @@ export function OverviewPage() {
   const modules = useStore((s) => s.modules);
   const order = useStore((s) => s.order);
   const list = order.map((id) => modules[id]).filter(Boolean);
-  const lastOk = list.map((m) => m.transport.last_ok).filter(Boolean).sort().at(-1) ?? null;
+  const [onlyProblems, setOnlyProblems] = useState(false);
+  const now = useCheckClock();
+  const problems = Object.fromEntries(list.map((m) => [m.id, currentProblems(m, now)]));
+  const affected = list.filter((m) => problems[m.id].length);
+  const visible = onlyProblems ? affected : list;
 
   return (
     <section className="page">
       <div className="page__head">
         <div>
           <h1 className="page__title">{T.overview}</h1>
-          <div className="page__sub">{summaryText(counts(list))}</div>
+          <div className="page__sub">{summaryText(counts(list, problems))}</div>
         </div>
         <div className="page__aside">
-          <span className="page__pollat">
-            {lastOk ? `опрос ${fmtTime(lastOk)} · ` : ''}сортировка по серьёзности
-          </span>
+          <div className="overview__filters" role="group" aria-label="Фильтр модулей">
+            <button className="btn" aria-pressed={!onlyProblems} onClick={() => setOnlyProblems(false)}>Все</button>
+            <button className="btn" aria-pressed={onlyProblems} onClick={() => setOnlyProblems(true)}>
+              Требует внимания{affected.length > 0 ? ` · ${affected.length}` : ''}
+            </button>
+          </div>
           <Legend />
         </div>
       </div>
+      <GameModeCard />
+      {onlyProblems && visible.length === 0 && <p className="overview__empty">Текущих проблем нет</p>}
       <div className="tiles">
-        {order.map((id) => (
-          <Tile key={id} id={id} />
+        {visible.map((m) => (
+          <Tile key={m.id} id={m.id} now={now} problems={problems[m.id]} showProblems={onlyProblems} />
         ))}
       </div>
     </section>

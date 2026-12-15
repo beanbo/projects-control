@@ -3100,6 +3100,7 @@ name = "projects-control"
 version = "0.1.0"
 dependencies = [
  "arboard",
+ "base64 0.22.1",
  "chrono",
  "pc-contract",
  "pc-core",
@@ -3113,6 +3114,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-appender",

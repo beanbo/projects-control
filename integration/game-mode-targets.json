@@ -1,0 +1,10 @@
+{
+  "vm_name": "INFOBRAIN-GUI",
+  "task_name": "UmediaPlus Ear",
+  "pause_file": "%LOCALAPPDATA%\\UmediaPlus\\troy-ear.pause",
+  "service_module": "troy_ear.server",
+  "service_port": 8193,
+  "health_path": "/api/ear/health",
+  "shutdown_path": "/api/ear/shutdown",
+  "shutdown_header": { "name": "X-Ear-Admin", "value": "1" }
+}

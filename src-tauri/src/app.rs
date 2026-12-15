@@ -10,7 +10,7 @@ use pc_core::view::UiIntent;
 use pc_core::ModuleId;
 
 use crate::app_state::AppState;
-use crate::os::{aumid, session, toast, toast_activator, toast_xml, tray};
+use crate::os::{aumid, game_mode, session, toast, toast_activator, toast_xml, tray};
 use crate::profile::Identity;
 use crate::Args;
 
@@ -50,6 +50,9 @@ pub fn set_minimize_to_tray(v: bool) {
 
 /// Выход из приложения (меню трея, завершение сеанса) → graceful через `RunEvent::ExitRequested`.
 pub fn quit(app: &AppHandle) {
+    if !SHUT_DOWN.load(Ordering::SeqCst) && game_mode::restore_before_quit(app) {
+        return;
+    }
     app.exit(0);
 }
 
@@ -184,6 +187,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             }
         }))
         .manage(crate::app_state::AppState { core, tickets })
+        .manage(game_mode::GameMode::new(id))
         .setup(move |app| {
             let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title(id.display_name)
@@ -201,6 +205,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             if let Err(e) = tray::setup(app.handle()) {
                 tracing::warn!(err = %e, "tray.error");
             }
+            game_mode::recover_on_start(app.handle());
             if let Ok(h) = win.hwnd() {
                 session::install(h.0 as isize);
             }
@@ -222,7 +227,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                         st.core.block_on(st.core.handle.set_hidden(true));
                     }
                 } else {
-                    window.app_handle().exit(0);
+                    quit(window.app_handle());
                 }
             }
         })
@@ -235,6 +240,8 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             crate::commands::core::notif_mark_read,
             crate::commands::core::ui_intent_ack,
             crate::commands::core::app_quit,
+            crate::os::game_mode::game_mode_view,
+            crate::os::game_mode::game_mode_toggle,
             crate::commands::modules::log_tail,
             crate::commands::modules::action_run,
             crate::commands::modules::edits_apply_restart,

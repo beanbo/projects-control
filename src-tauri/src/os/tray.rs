@@ -2,8 +2,8 @@
 //! контекстное меню, которое пересобирается из текущего снимка при каждом открытии.
 //!
 //! Снимок приходит из outbox по **отправленным** секциям — трей и окно всегда
-//! показывают одно и то же (§3.6). Действий без подтверждения из трея нет:
-//! пункты действий открывают окно и тот же диалог, что и кнопки модуля.
+//! показывают одно и то же (§3.6). Пункты действий модулей открывают окно
+//! и тот же диалог подтверждения, что и кнопки модуля.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
@@ -20,6 +20,7 @@ use pc_core::view::UiIntent;
 use pc_core::{ModuleId, Status5};
 
 use crate::app_state::AppState;
+use crate::os::game_mode::{self, Mode, Phase};
 
 /// Иконка не мигает: между сменами не меньше этого интервала (§2 промпта).
 const ICON_MIN_GAP: Duration = Duration::from_secs(5);
@@ -32,6 +33,7 @@ const ICON_OK: &[u8] = include_bytes!("../../icons/tray/tray-32-ok.png");
 const ICON_WARN: &[u8] = include_bytes!("../../icons/tray/tray-32-warn.png");
 const ICON_ERR: &[u8] = include_bytes!("../../icons/tray/tray-32-err.png");
 const ICON_IDLE: &[u8] = include_bytes!("../../icons/tray/tray-32-idle.png");
+const ICON_GAME: &[u8] = include_bytes!("../../icons/tray/tray-32-game.png");
 
 const DOT_OK: &[u8] = include_bytes!("../../icons/tray/menu-dot-ok.png");
 const DOT_DEGRADED: &[u8] = include_bytes!("../../icons/tray/menu-dot-degraded.png");
@@ -53,9 +55,15 @@ static AUTOSTART: AtomicBool = AtomicBool::new(false);
 static ICON: Mutex<IconState> = Mutex::new(IconState { shown: None, changed_at: None, scheduled: false });
 
 struct IconState {
-    shown: Option<Option<Status5>>,
+    shown: Option<TrayIcon>,
     changed_at: Option<Instant>,
     scheduled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TrayIcon {
+    Status(Option<Status5>),
+    Game,
 }
 
 // ─── строки ──────────────────────────────────────────────────────────────────
@@ -183,46 +191,72 @@ fn dot(status: Option<Status5>) -> Option<Image<'static>> {
     Image::from_bytes(b).ok()
 }
 
-/// Поставить иконку худшего статуса — не чаще раза в `ICON_MIN_GAP`.
-/// Смена, попавшая в паузу, не теряется: применяется отложенно последним значением.
-fn apply_icon(worst: Option<Status5>) {
+/// Смены между значками статуса ограничены частотой. Вход и выход из игры видны сразу.
+/// Вызовы сериализованы в главном потоке, отложенный вызов берёт актуальный снимок.
+fn apply_icon(app: &AppHandle, target: TrayIcon) {
     let mut g = ICON.lock().unwrap();
-    if g.shown == Some(worst) {
+    if g.shown == Some(target) {
         return;
     }
-    let wait = match g.changed_at {
-        Some(t) => ICON_MIN_GAP.saturating_sub(t.elapsed()),
-        None => Duration::ZERO,
+    let wait = match (g.shown, target, g.changed_at) {
+        (Some(TrayIcon::Status(_)), TrayIcon::Status(_), Some(t)) => ICON_MIN_GAP.saturating_sub(t.elapsed()),
+        _ => Duration::ZERO,
     };
     if wait.is_zero() {
-        g.shown = Some(worst);
-        g.changed_at = Some(Instant::now());
         drop(g);
-        set_icon(worst);
+        let bytes = match target {
+            TrayIcon::Status(worst) => icon_bytes(worst),
+            TrayIcon::Game => ICON_GAME,
+        };
+        if let (Some(tray), Ok(img)) = (TRAY.get(), Image::from_bytes(bytes)) {
+            match tray.set_icon(Some(img)) {
+                Ok(()) => {
+                    let mut state = ICON.lock().unwrap();
+                    state.shown = Some(target);
+                    state.changed_at = Some(Instant::now());
+                    tracing::debug!(?target, "tray.updated");
+                }
+                Err(error) => tracing::warn!(%error, "tray.icon_failed"),
+            }
+        }
     } else if !g.scheduled {
         g.scheduled = true;
         drop(g);
+        let handle = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(wait);
-            let worst = VIEW.lock().unwrap().as_ref().and_then(|v| v.worst);
-            let mut g = ICON.lock().unwrap();
-            g.scheduled = false;
-            if g.shown == Some(worst) {
-                return;
-            }
-            g.shown = Some(worst);
-            g.changed_at = Some(Instant::now());
-            drop(g);
-            set_icon(worst);
+            ICON.lock().unwrap().scheduled = false;
+            refresh_appearance(&handle);
         });
     }
 }
 
-fn set_icon(worst: Option<Status5>) {
-    if let (Some(tray), Ok(img)) = (TRAY.get(), Image::from_bytes(icon_bytes(worst))) {
-        let _ = tray.set_icon(Some(img));
-        tracing::debug!(worst = ?worst, "tray.updated");
-    }
+pub fn refresh_appearance(app: &AppHandle) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(tray) = TRAY.get() else { return };
+        let view = VIEW.lock().unwrap().clone().unwrap_or_default();
+        let status = game_mode::status(&handle);
+        let phase = status.map(|(p, _)| p);
+        let mode = status.and_then(|(_, m)| m);
+        let target = if phase == Some(Phase::On) { TrayIcon::Game } else { TrayIcon::Status(view.worst) };
+        apply_icon(&handle, target);
+        let text = tooltip(&view);
+        let plus = mode == Some(Mode::Plus);
+        let caption = match phase {
+            Some(Phase::On) => Some(if plus { "Игровой режим+ включён" } else { "Игровой режим включён" }),
+            Some(Phase::Enabling) => Some(if plus { "Включаю игровой режим+…" } else { "Включаю игровой режим…" }),
+            Some(Phase::Restoring) => Some(if plus { "Восстанавливаю после игрового режима+…" } else { "Восстанавливаю после игрового режима…" }),
+            Some(Phase::NeedsRestore) => Some(if plus { "Требуется восстановление после игрового режима+" } else { "Требуется восстановление после игрового режима" }),
+            _ => None,
+        };
+        let text = if let Some(caption) = caption {
+            clip(&text.replacen("Projects control", caption, 1), TOOLTIP_MAX)
+        } else {
+            text
+        };
+        let _ = tray.set_tooltip(Some(text));
+    });
 }
 
 // ─── меню ────────────────────────────────────────────────────────────────────
@@ -324,6 +358,33 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     items.push(Box::new(notif));
     items.push(Box::new(dnd));
     items.push(Box::new(refresh));
+    if let Some((phase, active_mode)) = game_mode::status(app) {
+        let std_active = active_mode == Some(Mode::Standard);
+        let plus_active = active_mode == Some(Mode::Plus);
+        let (std_label, std_enabled) = match phase {
+            Phase::Off => ("Игровой режим", true),
+            Phase::Enabling if std_active => ("Включаю игровой режим…", false),
+            Phase::Restoring if std_active => ("Восстанавливаю после игрового режима…", false),
+            Phase::NeedsRestore if std_active => ("Восстановить после игрового режима…", true),
+            Phase::On if std_active => ("Игровой режим", true),
+            _ => ("Игровой режим", false),
+        };
+        let std_item = CheckMenuItem::with_id(app, "game-mode", std_label, std_enabled, phase == Phase::On && std_active, None::<&str>)?;
+        items.push(Box::new(std_item));
+
+        if game_mode::has_plus_config(app) {
+            let (plus_label, plus_enabled) = match phase {
+                Phase::Off => ("Игровой режим+", true),
+                Phase::Enabling if plus_active => ("Включаю игровой режим+…", false),
+                Phase::Restoring if plus_active => ("Восстанавливаю после игрового режима+…", false),
+                Phase::NeedsRestore if plus_active => ("Восстановить после игрового режима+…", true),
+                Phase::On if plus_active => ("Игровой режим+", true),
+                _ => ("Игровой режим+", false),
+            };
+            let plus_item = CheckMenuItem::with_id(app, "game-mode-plus", plus_label, plus_enabled, phase == Phase::On && plus_active, None::<&str>)?;
+            items.push(Box::new(plus_item));
+        }
+    }
     items.push(Box::new(PredefinedMenuItem::separator(app)?));
     items.push(Box::new(autostart));
     items.push(Box::new(settings));
@@ -333,6 +394,23 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = items.iter().map(|b| b.as_ref()).collect();
     *MENU_VIEW.lock().unwrap() = Some(view);
     Menu::with_items(app, &refs)
+}
+
+fn show_menu(app: AppHandle) {
+    // Из обработчика трея выходим до входа в модальный цикл TrackPopupMenu.
+    tauri::async_runtime::spawn(async move {
+        let handle = app.clone();
+        let result = app.run_on_main_thread(move || {
+            if let Some(window) = handle.get_webview_window("main") {
+                if let Err(error) = build_menu(&handle).and_then(|menu| window.popup_menu(&menu)) {
+                    tracing::warn!(%error, "tray.menu_failed");
+                }
+            }
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "tray.menu_failed");
+        }
+    });
 }
 
 // ─── обработчики ─────────────────────────────────────────────────────────────
@@ -373,13 +451,7 @@ fn set_dnd(app: &AppHandle, mode: DndMode) {
             let _ = h.settings_update(patch, 0).await;
         });
     }
-    refresh_tooltip();
-}
-
-fn refresh_tooltip() {
-    if let (Some(tray), Some(v)) = (TRAY.get(), VIEW.lock().unwrap().as_ref()) {
-        let _ = tray.set_tooltip(Some(tooltip(v)));
-    }
+    refresh_appearance(app);
 }
 
 fn copy_status(m: &pc_core::ports::TrayModule) {
@@ -461,6 +533,8 @@ fn on_menu(app: &AppHandle, id: &str) {
         "dnd:1h" => set_dnd(app, DndMode::H1),
         "dnd:4h" => set_dnd(app, DndMode::H4),
         "dnd:morning" => set_dnd(app, DndMode::Morning),
+        "game-mode" => game_mode::toggle_mode(app, Mode::Standard),
+        "game-mode-plus" => game_mode::toggle_mode(app, Mode::Plus),
         "quit" => crate::app::quit(app),
         _ => {}
     }
@@ -492,17 +566,15 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let tray = TrayIconBuilder::with_id("pc-tray")
         .icon(Image::from_bytes(icon_bytes(None))?)
         .tooltip("Projects control")
-        .menu(&build_menu(app)?)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| on_menu(app, event.id.as_ref()))
         .on_tray_icon_event(|tray, event| {
             let app = tray.app_handle().clone();
             match event {
-                // Меню показывается по отпусканию правой кнопки — пересобираем на нажатии.
-                TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Down, .. } => {
-                    if let Ok(menu) = build_menu(&app) {
-                        let _ = tray.set_menu(Some(menu));
-                    }
+                // Меню собирается и открывается по отпусканию кнопки. Замена HMENU
+                // в момент нативного открытия могла оставить видимым пустой popup.
+                TrayIconEvent::Click { button: MouseButton::Right, button_state: MouseButtonState::Up, .. } => {
+                    show_menu(app);
                 }
                 TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => {
                     crate::app::show_main(&app);
@@ -519,8 +591,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
 pub fn update(view: &TrayView) {
     *VIEW.lock().unwrap() = Some(view.clone());
     REFRESHING.store(false, Ordering::SeqCst);
-    apply_icon(view.worst);
-    refresh_tooltip();
+    if let Some(tray) = TRAY.get() {
+        refresh_appearance(tray.app_handle());
+    }
 }
 
 #[cfg(test)]
