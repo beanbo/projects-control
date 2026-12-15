@@ -1,7 +1,7 @@
 {
   "name": "projects-control",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -14,7 +14,8 @@
     "gen:ipc": "node tools/gen-ipc.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "seed:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/seed-dev-settings.ps1"
+    "seed:dev": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/seed-dev-settings.ps1",
+    "install:local": "powershell -NoProfile -ExecutionPolicy Bypass -File tools/install-local.ps1"
   },
   "dependencies": {
     "@fontsource/ibm-plex-sans": "^5.2.6",
