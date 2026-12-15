@@ -3,7 +3,7 @@ import { useStore } from '@/app/store';
 import { summaryText, T } from '@/lib/texts';
 import { STATUS_ORDER, STATUS_LEGEND, statusColor } from './model';
 import { Tile } from './Tile';
-import { GameModeCard } from './GameModeCard';
+import { GameModeCard, useGameModeView } from './GameModeCard';
 import { currentProblems, useCheckClock, type Problem } from './checks';
 import type { ModuleView } from '@/bridge/ipc-types';
 import './OverviewPage.css';
@@ -47,6 +47,9 @@ export function OverviewPage() {
   const order = useStore((s) => s.order);
   const list = order.map((id) => modules[id]).filter(Boolean);
   const [onlyProblems, setOnlyProblems] = useState(false);
+  const [gamePanelOpen, setGamePanelOpen] = useState(false);
+  const gameView = useGameModeView();
+  const hasGameMode = Boolean(gameView && (gameView.has_standard || gameView.has_plus));
   const now = useCheckClock();
   const problems = Object.fromEntries(list.map((m) => [m.id, currentProblems(m, now)]));
   const affected = list.filter((m) => problems[m.id].length);
@@ -65,11 +68,16 @@ export function OverviewPage() {
             <button className="btn" aria-pressed={onlyProblems} onClick={() => setOnlyProblems(true)}>
               Требует внимания{affected.length > 0 ? ` · ${affected.length}` : ''}
             </button>
+            {hasGameMode && (
+              <button className="btn" aria-pressed={gamePanelOpen || gameView?.phase !== 'off'} onClick={() => setGamePanelOpen((v) => !v)}>
+                Игровой режим{gameView?.phase === 'on' ? ' · вкл' : ''}
+              </button>
+            )}
           </div>
           <Legend />
         </div>
       </div>
-      <GameModeCard />
+      <GameModeCard view={gameView} forceOpen={gamePanelOpen} onClose={() => setGamePanelOpen(false)} />
       {onlyProblems && visible.length === 0 && <p className="overview__empty">Текущих проблем нет</p>}
       <div className="tiles">
         {visible.map((m) => (

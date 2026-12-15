@@ -34,7 +34,7 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
         if p.is_dir() {
             collect_files(&p, out);
         } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
-            let ext_ok = name.ends_with(".rs") || name.ends_with(".ts") || name.ends_with(".tsx") || name.ends_with(".css");
+            let ext_ok = name.ends_with(".rs") || name.ends_with(".ts") || name.ends_with(".tsx") || name.ends_with(".css") || name.ends_with(".ps1");
             // *.test.ts / *.test.tsx — тестовые, исключаем.
             let is_test = name.ends_with(".test.ts") || name.ends_with(".test.tsx");
             if ext_ok && !is_test {

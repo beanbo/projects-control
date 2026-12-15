@@ -327,3 +327,24 @@
 .game-target--failed, .overview__game p {
   color: var(--err);
 }
+.overview__game-steps {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+.overview__game-steps summary {
+  cursor: pointer;
+  user-select: none;
+}
+.overview__game-steps ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 2px;
+}
+.overview__game-steps li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}

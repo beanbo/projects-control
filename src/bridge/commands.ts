@@ -34,16 +34,23 @@ export const appQuit = () => call('app_quit');
 
 export type GameModeKind = 'standard' | 'plus';
 export type GameTarget = { name: string; category?: string; state: string; detail: string | null };
+export type GameStepTiming = { step: string; ms: number; ok: boolean; error: string | null };
 export interface GameView {
   phase: 'off' | 'enabling' | 'on' | 'restoring' | 'needs_restore';
   mode: GameModeKind | null;
+  has_standard?: boolean;
+  has_plus?: boolean;
   vm: GameTarget | null;
   service: GameTarget | null;
   targets: GameTarget[];
+  steps?: GameStepTiming[];
   error: string | null;
 }
 export const gameModeView = () => callR<GameView | null>('game_mode_view');
 export const gameModeToggle = (mode?: GameModeKind) => call('game_mode_toggle', { mode: mode ?? null });
+export const gameModePreview = (mode: GameModeKind) => callR<GameTarget[]>('game_mode_preview', { mode });
+export const gameModeDismiss = () => call('game_mode_dismiss');
+export const gameModeOpenConfig = (mode: GameModeKind) => callR<void>('game_mode_open_config', { mode });
 
 export const settingsUpdate = (patch: Record<string, unknown>, base: number) => callR<Settings>('settings_update', { patch, base });
 

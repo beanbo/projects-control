@@ -2,10 +2,12 @@
 //! Перед изменением состояния сохраняем атомарный план восстановления.
 
 use std::fs;
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use base64::prelude::*;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -54,11 +56,20 @@ pub struct TargetView {
     detail: Option<String>,
 }
 
+#[derive(Clone, Serialize)]
+pub struct StepTiming {
+    step: String,
+    ms: u64,
+    ok: bool,
+    error: Option<String>,
+}
+
 #[derive(Clone, Default, Serialize)]
 struct GameTargetsView {
     vm: Option<TargetView>,
     service: Option<TargetView>,
     targets: Vec<TargetView>,
+    steps: Vec<StepTiming>,
     error: Option<String>,
 }
 
@@ -66,6 +77,8 @@ struct GameTargetsView {
 pub struct GameView {
     phase: Phase,
     mode: Option<Mode>,
+    has_standard: bool,
+    has_plus: bool,
     #[serde(flatten)]
     targets: GameTargetsView,
 }
@@ -417,6 +430,15 @@ pub fn status(app: &AppHandle) -> Option<(Phase, Option<Mode>)> {
     })
 }
 
+pub fn has_standard_config(app: &AppHandle) -> bool {
+    let Some(st) = app.try_state::<GameMode>() else { return false };
+    if st.dev {
+        return false;
+    }
+    let active_std = st.state.lock().unwrap().mode == Some(Mode::Standard);
+    active_std || st.dir.join(TARGETS_FILE).is_file()
+}
+
 pub fn has_plus_config(app: &AppHandle) -> bool {
     let Some(st) = app.try_state::<GameMode>() else { return false };
     if st.dev {
@@ -426,12 +448,28 @@ pub fn has_plus_config(app: &AppHandle) -> bool {
     active_plus || st.dir.join(PLUS_TARGETS_FILE).is_file()
 }
 
+/// Уведомить ядро о паузе опроса на время игрового режима (+ окно стабилизации после восстановления).
+fn set_core_maintenance(app: &AppHandle, active: bool, grace_sec: u64) {
+    if let Some(st) = app.try_state::<crate::app_state::AppState>() {
+        let h = st.core.handle.clone();
+        st.core.spawn(async move {
+            h.set_maintenance(active, grace_sec).await;
+        });
+    }
+}
+
 #[tauri::command]
 pub fn game_mode_view(app: AppHandle) -> Option<GameView> {
     let (phase, mode) = status(&app)?;
     let state = app.state::<GameMode>();
     let targets = state.targets.lock().unwrap().clone();
-    Some(GameView { phase, mode, targets })
+    Some(GameView {
+        phase,
+        mode,
+        has_standard: has_standard_config(&app),
+        has_plus: has_plus_config(&app),
+        targets,
+    })
 }
 
 #[tauri::command]
@@ -440,6 +478,64 @@ pub fn game_mode_toggle(app: AppHandle, mode: Option<Mode>) {
         Some(m) => toggle_mode(&app, m),
         None => toggle(&app),
     }
+}
+
+/// Безопасный предпросмотр целей (только чтение `snapshot`, без изменений системы).
+#[tauri::command]
+pub async fn game_mode_preview(app: AppHandle, mode: Mode) -> Result<Vec<TargetView>, String> {
+    let dir = {
+        let st = app.try_state::<GameMode>().ok_or("Игровой режим недоступен.")?;
+        if st.dev {
+            return Err("Игровой режим доступен только в установленной сборке.".into());
+        }
+        st.dir.clone()
+    };
+    tauri::async_runtime::spawn_blocking(move || match mode {
+        Mode::Standard => {
+            let targets: Targets = read(&dir.join(TARGETS_FILE))?;
+            let running: Running = run_step("snapshot", &targets, None)?;
+            Ok(vec![
+                TargetView { name: targets.vm_name, category: "vm", state: if running.vm { "waiting" } else { "originally_off" }, detail: None },
+                TargetView { name: targets.task_name, category: "service", state: if running.service { "waiting" } else { "originally_off" }, detail: None },
+            ])
+        }
+        Mode::Plus => {
+            let config: serde_json::Value = read(&dir.join(PLUS_TARGETS_FILE))?;
+            let snap: PlusSnapshot = run_plus("snapshot", &config, None, false)?;
+            Ok(snapshot_to_views(&snap))
+        }
+    })
+    .await
+    .map_err(|e| format!("Предпросмотр прерван: {e}"))?
+}
+
+/// Скрыть итог/ошибку карточки, когда режим уже выключен.
+#[tauri::command]
+pub fn game_mode_dismiss(app: AppHandle) {
+    if phase(&app) == Some(Phase::Off) {
+        if let Some(st) = app.try_state::<GameMode>() {
+            *st.targets.lock().unwrap() = GameTargetsView::default();
+            publish(&app);
+        }
+    }
+}
+
+/// Показать файл настройки игрового режима в проводнике Windows.
+#[tauri::command]
+pub fn game_mode_open_config(app: AppHandle, mode: Mode) -> Result<(), String> {
+    let st = app.try_state::<GameMode>().ok_or("Игровой режим недоступен.")?;
+    let file = match mode {
+        Mode::Standard => st.dir.join(TARGETS_FILE),
+        Mode::Plus => st.dir.join(PLUS_TARGETS_FILE),
+    };
+    let target = if file.is_file() { file } else { st.dir.clone() };
+    let mut cmd = Command::new("explorer.exe");
+    if target.is_file() {
+        cmd.arg(format!("/select,{}", target.display()));
+    } else {
+        cmd.arg(&target);
+    }
+    cmd.spawn().map(|_| ()).map_err(|e| format!("Открыть конфиг: {e}"))
 }
 
 fn publish(app: &AppHandle) {
@@ -466,6 +562,7 @@ pub fn toggle_mode(app: &AppHandle, mode: Mode) {
 
 pub fn recover_on_start(app: &AppHandle) {
     if phase(app) == Some(Phase::NeedsRestore) {
+        set_core_maintenance(app, true, 0);
         request(app, Operation::Restore, false);
     }
 }
@@ -505,8 +602,10 @@ fn request(app: &AppHandle, op: Operation, quit: bool) {
             *targets = GameTargetsView::default();
         } else {
             targets.error = None;
+            targets.steps.clear();
         }
     }
+    set_core_maintenance(app, true, 0);
     super::tray::refresh_appearance(app);
     publish(app);
     let handle = app.clone();
@@ -531,16 +630,21 @@ fn request(app: &AppHandle, op: Operation, quit: bool) {
                 restore_plus(&path, &control)
             }
         };
-        let mut g = state.state.lock().unwrap();
-        match (&result, op) {
-            (Ok(()), Operation::Enable(m)) => *g = ModeState { phase: Phase::On, mode: Some(m) },
-            (Ok(()), Operation::Restore) => *g = ModeState { phase: Phase::Off, mode: None },
-            (Err(_), _) if path.try_exists().unwrap_or(true) => {
-                *g = ModeState { phase: Phase::NeedsRestore, mode: Some(detect_session_mode(&path)) };
+        let next_phase = {
+            let mut g = state.state.lock().unwrap();
+            match (&result, op) {
+                (Ok(()), Operation::Enable(m)) => *g = ModeState { phase: Phase::On, mode: Some(m) },
+                (Ok(()), Operation::Restore) => *g = ModeState { phase: Phase::Off, mode: None },
+                (Err(_), _) if path.try_exists().unwrap_or(true) => {
+                    *g = ModeState { phase: Phase::NeedsRestore, mode: Some(detect_session_mode(&path)) };
+                }
+                (Err(_), _) => *g = ModeState { phase: Phase::Off, mode: None },
             }
-            (Err(_), _) => *g = ModeState { phase: Phase::Off, mode: None },
+            g.phase
+        };
+        if next_phase == Phase::Off {
+            set_core_maintenance(&handle, false, 90);
         }
-        drop(g);
         super::tray::refresh_appearance(&handle);
         state.targets.lock().unwrap().error = result.as_ref().err().cloned();
         publish(&handle);
@@ -559,6 +663,9 @@ fn request(app: &AppHandle, op: Operation, quit: bool) {
     });
     if let Err(error) = result {
         *state.state.lock().unwrap() = previous;
+        if previous.phase == Phase::Off {
+            set_core_maintenance(app, false, 15);
+        }
         super::tray::refresh_appearance(app);
         let message = format!("Ошибка запуска игрового режима: {error}");
         state.targets.lock().unwrap().error = Some(message.clone());
@@ -1172,7 +1279,28 @@ impl Drop for TempScript {
     }
 }
 
-fn run_ps<T: DeserializeOwned>(script_src: &str, input: serde_json::Value) -> Result<T, String> {
+fn action_timeout_sec(action: &str) -> u64 {
+    match action {
+        "snapshot" => 45,
+        "stop_elevated" | "restore_elevated" => 180,
+        "stop_vm" | "stop_vms" | "ready_vm" | "ready_vms" => 240,
+        _ => 120,
+    }
+}
+
+fn record_step(app: &AppHandle, step: &str, started: Instant, ok: bool, error: Option<String>) {
+    if let Some(st) = app.try_state::<GameMode>() {
+        st.targets.lock().unwrap().steps.push(StepTiming {
+            step: step.to_string(),
+            ms: started.elapsed().as_millis() as u64,
+            ok,
+            error,
+        });
+        publish(app);
+    }
+}
+
+fn run_ps<T: DeserializeOwned>(script_src: &str, input: serde_json::Value, timeout_sec: u64) -> Result<T, String> {
     let ps = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Каталог Windows недоступен.")?)
         .join("System32/WindowsPowerShell/v1.0/powershell.exe");
     let script: Vec<u8> = script_src.encode_utf16().flat_map(u16::to_le_bytes).collect();
@@ -1194,14 +1322,55 @@ fn run_ps<T: DeserializeOwned>(script_src: &str, input: serde_json::Value) -> Re
         _temp_guard = Some(TempScript(tmp));
         cmd.args(["-ExecutionPolicy", "Bypass", "-File", &path_arg]);
     }
-    let output = cmd
+    let mut child = cmd
         .env("PC_GAME_MODE_INPUT", input.to_string())
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-        .output()
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("Запуск PowerShell: {e}"))?;
-    let out = String::from_utf8_lossy(&output.stdout);
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
+
+    let mut stdout_pipe = child.stdout.take();
+    let mut stderr_pipe = child.stderr.take();
+    let out_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stdout_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let err_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(ref mut p) = stderr_pipe {
+            let _ = p.read_to_end(&mut buf);
+        }
+        buf
+    });
+
+    let deadline = Instant::now() + Duration::from_secs(timeout_sec.max(5));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = out_reader.join();
+                    let _ = err_reader.join();
+                    return Err(format!("Превышен таймаут шага ({timeout_sec} с)."));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(e) => return Err(format!("Ожидание PowerShell: {e}")),
+        }
+    };
+
+    let stdout_bytes = out_reader.join().unwrap_or_default();
+    let stderr_bytes = err_reader.join().unwrap_or_default();
+    let out = String::from_utf8_lossy(&stdout_bytes);
+    if !status.success() {
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         let message = if out.trim().is_empty() { stderr.trim() } else { out.trim() };
         return Err(format!("Сбой переключения: {message}"));
     }
@@ -1235,7 +1404,9 @@ impl WindowsTargets<'_> {
     fn step(&self, action: &str, session: &Session, vm: bool, pending: &'static str, done: &'static str) -> Result<(), String> {
         let name = if vm { &session.targets.vm_name } else { &session.targets.task_name };
         self.set_target(vm, name, pending, None);
+        let t0 = Instant::now();
         let result = run_step(action, &session.targets, Some(session));
+        record_step(self.0, action, t0, result.is_ok(), result.as_ref().err().cloned());
         match &result {
             Ok(()) => self.set_target(vm, name, done, None),
             Err(error) => self.set_target(vm, name, "failed", Some(error.clone())),
@@ -1249,7 +1420,7 @@ fn run_step<T: DeserializeOwned>(
     targets: &Targets,
     session: Option<&Session>,
 ) -> Result<T, String> {
-    run_ps(ADAPTER, serde_json::json!({ "action": action, "targets": targets, "session": session }))
+    run_ps(ADAPTER, serde_json::json!({ "action": action, "targets": targets, "session": session }), action_timeout_sec(action))
 }
 
 impl TargetControl for WindowsTargets<'_> {
@@ -1338,64 +1509,72 @@ fn run_plus<T: DeserializeOwned>(
     run_ps(
         PLUS_ADAPTER,
         serde_json::json!({ "action": action, "config": config, "session": session, "late": late }),
+        action_timeout_sec(action),
     )
+}
+
+fn snapshot_to_views(snap: &PlusSnapshot) -> Vec<TargetView> {
+    let mut list = Vec::new();
+    for v in &snap.vms {
+        list.push(TargetView {
+            name: v.name.clone(),
+            category: "vm",
+            state: if v.was_running { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    if snap.docker_wsl.enabled {
+        let active = snap.docker_wsl.docker_was_running || snap.docker_wsl.wsl_was_running;
+        list.push(TargetView {
+            name: "Docker / WSL2".into(),
+            category: "docker",
+            state: if active { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    for ps in &snap.pause_services {
+        list.push(TargetView {
+            name: ps.label.clone(),
+            category: "service",
+            state: if ps.was_running { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    for ws in &snap.windows_services {
+        list.push(TargetView {
+            name: ws.label.clone(),
+            category: "win_service",
+            state: if ws.was_running { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    for t in &snap.scheduled_tasks {
+        let active = t.was_enabled || t.was_active;
+        list.push(TargetView {
+            name: t.label.clone(),
+            category: "task",
+            state: if active { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    for a in &snap.apps {
+        list.push(TargetView {
+            name: a.label.clone(),
+            category: "app",
+            state: if a.was_running { "waiting" } else { "originally_off" },
+            detail: None,
+        });
+    }
+    list
 }
 
 impl PlusControl for WindowsPlusTargets<'_> {
     fn snapshot(&self, config: &serde_json::Value) -> Result<PlusSnapshot, String> {
-        let snap: PlusSnapshot = run_plus("snapshot", config, None, false)?;
-        let mut list = Vec::new();
-        for v in &snap.vms {
-            list.push(TargetView {
-                name: v.name.clone(),
-                category: "vm",
-                state: if v.was_running { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        if snap.docker_wsl.enabled {
-            let active = snap.docker_wsl.docker_was_running || snap.docker_wsl.wsl_was_running;
-            list.push(TargetView {
-                name: "Docker / WSL2".into(),
-                category: "docker",
-                state: if active { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        for ps in &snap.pause_services {
-            list.push(TargetView {
-                name: ps.label.clone(),
-                category: "service",
-                state: if ps.was_running { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        for ws in &snap.windows_services {
-            list.push(TargetView {
-                name: ws.label.clone(),
-                category: "win_service",
-                state: if ws.was_running { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        for t in &snap.scheduled_tasks {
-            let active = t.was_enabled || t.was_active;
-            list.push(TargetView {
-                name: t.label.clone(),
-                category: "task",
-                state: if active { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        for a in &snap.apps {
-            list.push(TargetView {
-                name: a.label.clone(),
-                category: "app",
-                state: if a.was_running { "waiting" } else { "originally_off" },
-                detail: None,
-            });
-        }
-        self.replace_targets(list);
+        let t0 = Instant::now();
+        let res: Result<PlusSnapshot, String> = run_plus("snapshot", config, None, false);
+        record_step(self.0, "snapshot", t0, res.is_ok(), res.as_ref().err().cloned());
+        let snap = res?;
+        self.replace_targets(snapshot_to_views(&snap));
         Ok(snap)
     }
 
@@ -1406,44 +1585,65 @@ impl PlusControl for WindowsPlusTargets<'_> {
         self.set_group_state("win_service", &svcs, "stopping");
         self.set_group_state("task", &tasks, "stopping");
         self.set_group_state("app", &apps, "stopping");
-        run_plus("stop_elevated", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_elevated", &session.config, Some(session), false);
+        record_step(self.0, "stop_elevated", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn stop_tasks(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.scheduled_tasks.iter().filter(|t| !t.elevated && (t.was_enabled || t.was_active)).map(|t| t.label.as_str()).collect();
         self.set_group_state("task", &names, "stopping");
-        run_plus("stop_tasks", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_tasks", &session.config, Some(session), false);
+        record_step(self.0, "stop_tasks", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn stop_pause_services(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.pause_services.iter().map(|p| p.label.as_str()).collect();
         self.set_group_state("service", &names, "stopping");
-        run_plus("stop_pause_services", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_pause_services", &session.config, Some(session), false);
+        record_step(self.0, "stop_pause_services", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn stop_apps(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.apps.iter().filter(|a| !a.elevated && a.was_running).map(|a| a.label.as_str()).collect();
         self.set_group_state("app", &names, "stopping");
-        run_plus("stop_apps", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_apps", &session.config, Some(session), false);
+        record_step(self.0, "stop_apps", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn stop_docker_wsl(&self, session: &PlusSession) -> Result<SingleOut, String> {
         if session.docker_wsl.docker_was_running || session.docker_wsl.wsl_was_running {
             self.update_target("docker", "Docker / WSL2", "stopping", None);
         }
-        run_plus("stop_docker_wsl", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_docker_wsl", &session.config, Some(session), false);
+        record_step(self.0, "stop_docker_wsl", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn stop_vms(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.vms.iter().filter(|v| v.was_running).map(|v| v.name.as_str()).collect();
         self.set_group_state("vm", &names, "stopping");
-        run_plus("stop_vms", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("stop_vms", &session.config, Some(session), false);
+        record_step(self.0, "stop_vms", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_vms(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.vms.iter().filter(|v| v.pending_restore).map(|v| v.name.as_str()).collect();
         self.set_group_state("vm", &names, "starting");
-        run_plus("restore_vms", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("restore_vms", &session.config, Some(session), false);
+        record_step(self.0, "restore_vms", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_elevated(&self, session: &PlusSession) -> Result<ElevRestoreOut, String> {
@@ -1453,24 +1653,36 @@ impl PlusControl for WindowsPlusTargets<'_> {
         self.set_group_state("win_service", &svcs, "starting");
         self.set_group_state("task", &tasks, "starting");
         self.set_group_state("app", &apps, "starting");
-        run_plus("restore_elevated", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("restore_elevated", &session.config, Some(session), false);
+        record_step(self.0, "restore_elevated", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_docker_wsl(&self, session: &PlusSession) -> Result<SingleOut, String> {
         self.update_target("docker", "Docker / WSL2", "starting", None);
-        run_plus("restore_docker_wsl", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("restore_docker_wsl", &session.config, Some(session), false);
+        record_step(self.0, "restore_docker_wsl", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_pause_services(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.pause_services.iter().filter(|p| p.pending_restore).map(|p| p.label.as_str()).collect();
         self.set_group_state("service", &names, "starting");
-        run_plus("restore_pause_services", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("restore_pause_services", &session.config, Some(session), false);
+        record_step(self.0, "restore_pause_services", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_tasks(&self, session: &PlusSession) -> Result<ItemsOut, String> {
         let names: Vec<&str> = session.scheduled_tasks.iter().filter(|t| !t.elevated && t.pending_restore).map(|t| t.label.as_str()).collect();
         self.set_group_state("task", &names, "starting");
-        run_plus("restore_tasks", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("restore_tasks", &session.config, Some(session), false);
+        record_step(self.0, "restore_tasks", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn restore_apps(&self, session: &PlusSession, late: bool) -> Result<ItemsOut, String> {
@@ -1481,11 +1693,17 @@ impl PlusControl for WindowsPlusTargets<'_> {
             .map(|a| a.label.as_str())
             .collect();
         self.set_group_state("app", &names, "starting");
-        run_plus("restore_apps", &session.config, Some(session), late)
+        let t0 = Instant::now();
+        let res = run_plus("restore_apps", &session.config, Some(session), late);
+        record_step(self.0, if late { "restore_apps_late" } else { "restore_apps" }, t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn ready_vms(&self, session: &PlusSession) -> Result<ItemsOut, String> {
-        run_plus("ready_vms", &session.config, Some(session), false)
+        let t0 = Instant::now();
+        let res = run_plus("ready_vms", &session.config, Some(session), false);
+        record_step(self.0, "ready_vms", t0, res.is_ok(), res.as_ref().err().cloned());
+        res
     }
 
     fn show_restore(&self, session: &PlusSession) {
