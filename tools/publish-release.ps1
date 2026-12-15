@@ -165,8 +165,14 @@ $section
 
   # Публикация или обновление GitHub Release.
   $exists = $false
-  gh release view $tag *> $null
-  if ($LASTEXITCODE -eq 0) { $exists = $true }
+  $prevEap = $ErrorActionPreference
+  $ErrorActionPreference = 'Continue'
+  try {
+    $null = & gh release view $tag 2>&1
+    if ($LASTEXITCODE -eq 0) { $exists = $true }
+  } finally {
+    $ErrorActionPreference = $prevEap
+  }
 
   if ($exists) {
     Write-Host "==> Обновление существующего GitHub Release $tag..." -ForegroundColor Cyan
