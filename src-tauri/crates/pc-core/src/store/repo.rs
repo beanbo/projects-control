@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -34,6 +34,7 @@ pub struct Repository<T: Persisted> {
     state: Mutex<T>,
     cfg: RepoConfig,
     stamp: Mutex<Option<(SystemTime, u64)>>,
+    last_flush: Mutex<Option<Instant>>,
     rev: AtomicU64,
     dirty: std::sync::atomic::AtomicBool,
     store: Arc<StoreThread>,
@@ -50,6 +51,7 @@ impl<T: Persisted> Repository<T> {
                 state: Mutex::new(value),
                 cfg,
                 stamp: Mutex::new(stamp),
+                last_flush: Mutex::new(None),
                 rev: AtomicU64::new(1),
                 dirty: std::sync::atomic::AtomicBool::new(false),
                 store,
@@ -83,7 +85,22 @@ impl<T: Persisted> Repository<T> {
         self.rev.fetch_add(1, Ordering::SeqCst) + 1
     }
 
-    /// Записать, если dirty (учитывает debounce вызывающий). Блокирует до конца записи на потоке `store`.
+    /// Записать с учётом `cfg.debounce`: при частых обновлениях оставляет dirty до следующего тика.
+    pub fn flush_debounced(&self) -> std::io::Result<()> {
+        if !self.dirty.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if let Some(debounce) = self.cfg.debounce {
+            if let Some(last) = *self.last_flush.lock().unwrap() {
+                if last.elapsed() < debounce {
+                    return Ok(());
+                }
+            }
+        }
+        self.flush()
+    }
+
+    /// Записать, если dirty. Блокирует до конца записи на потоке `store`.
     pub fn flush(&self) -> std::io::Result<()> {
         if !self.dirty.swap(false, Ordering::SeqCst) {
             return Ok(());
@@ -101,6 +118,7 @@ impl<T: Persisted> Repository<T> {
         let path = self.path.clone();
         let stamp = self.store.run(move || write_atomic(&path, &bytes))?;
         *self.stamp.lock().unwrap() = Some(stamp);
+        *self.last_flush.lock().unwrap() = Some(Instant::now());
         Ok(())
     }
 
@@ -178,6 +196,29 @@ fn backup(path: &Path, tag: &str) {
     let _ = std::fs::rename(path, backup);
 }
 
+/// Удалить осиротевшие временные файлы `.tmp*` старше 10 минут (остаются после аварийного выхода).
+pub fn cleanup_stale_temps(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
+        if !name.starts_with(".tmp") || !path.is_file() {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .map(|age| age > Duration::from_secs(600))
+            .unwrap_or(false);
+        if stale {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
 /// temp → sync_all → rename (на Windows — `MoveFileExW(REPLACE_EXISTING)`). Возвращает штамп нового файла.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<(SystemTime, u64)> {
     use std::io::Write;
@@ -241,5 +282,20 @@ mod tests {
         let (_repo2, notice2) = Repository::<Settings>::load(dir2.path(), RepoConfig { debounce: None, corrupt_notice: "x" }, store());
         assert_eq!(notice2.unwrap().key, "schema_mismatch");
         assert!(std::fs::read_dir(dir2.path()).unwrap().filter_map(|e| e.ok()).any(|e| e.file_name().to_string_lossy().contains(".schema99-")));
+    }
+
+    #[test]
+    fn debounce_defers_rapid_flushes_until_elapsed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (repo, _) = Repository::<Settings>::load(dir.path(), RepoConfig { debounce: Some(Duration::from_millis(80)), corrupt_notice: "x" }, store());
+        repo.update(|s| s.manifest_paths.push("C:/first".into()));
+        repo.flush_debounced().unwrap();
+        assert!(std::fs::read_to_string(repo.path()).unwrap().contains("C:/first"));
+        repo.update(|s| s.manifest_paths.push("C:/second".into()));
+        repo.flush_debounced().unwrap();
+        assert!(!std::fs::read_to_string(repo.path()).unwrap().contains("C:/second"), "ранний flush должен откладываться");
+        std::thread::sleep(Duration::from_millis(95));
+        repo.flush_debounced().unwrap();
+        assert!(std::fs::read_to_string(repo.path()).unwrap().contains("C:/second"));
     }
 }

@@ -42,6 +42,7 @@ pub enum ActorMsg {
     Reconfigure(ModuleConfig),
     MarkRead { read_ms: u64 },
     Resumed { gap: Duration },
+    SetMaintenance { active: bool, grace_sec: u64 },
     ViewChanged { page_open: bool, tab: String, log_file: Option<String> },
     RunAction { action_id: String, confirmed: bool, link_edits: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     PutVar { name: String, value: String, reply: oneshot::Sender<CmdResult<PutOutcome>> },
@@ -128,6 +129,8 @@ pub struct ModuleActor {
     started: Instant,
     // «мигание» статуса (§3.3): гистерезис и окно подтверждённых смен
     gate: crate::flap::StatusGate,
+    /// Режим обслуживания (Игровой режим): опрос приостановлен.
+    paused: bool,
 }
 
 fn now_ms() -> u64 {
@@ -183,6 +186,7 @@ impl ModuleActor {
             contract_lints: HashMap::new(),
             section_state: HashMap::new(),
             gate: crate::flap::StatusGate::default(),
+            paused: false,
         };
         (actor, tx)
     }
@@ -220,9 +224,9 @@ impl ModuleActor {
                         Some(m) => { if self.handle(m, &mut t_status, &mut t_events, &mut t_data).await { break; } }
                     }
                 }
-                _ = t_status.tick(), if !planned => self.poll_status().await,
-                _ = t_events.tick(), if !planned => self.poll_events().await,
-                _ = t_data.tick(), if !planned => self.poll_data().await,
+                _ = t_status.tick(), if !planned && !self.paused => self.poll_status().await,
+                _ = t_events.tick(), if !planned && !self.paused => self.poll_events().await,
+                _ = t_data.tick(), if !planned && !self.paused => self.poll_data().await,
                 _ = t_log.tick(), if self.open_log.is_some() => self.log_tick().await,
                 _ = t_jobs.tick(), if self.has_running_job() => self.jobs_tick().await,
             }
@@ -258,7 +262,20 @@ impl ModuleActor {
             }
             ActorMsg::Resumed { .. } => {
                 self.breaker.set_lenient(Instant::now() + Duration::from_secs(10));
-                self.poll_status().await;
+                if !self.paused {
+                    self.poll_status().await;
+                }
+            }
+            ActorMsg::SetMaintenance { active, grace_sec } => {
+                self.paused = active;
+                if !active {
+                    let grace = Duration::from_secs(grace_sec.max(15));
+                    self.breaker.set_lenient(Instant::now() + grace);
+                    self.gate = crate::flap::StatusGate::default();
+                    if !self.cfg.manifest.planned {
+                        self.poll_status().await;
+                    }
+                }
             }
             ActorMsg::ViewChanged { page_open, tab, log_file } => {
                 if page_open && tab == "events" {

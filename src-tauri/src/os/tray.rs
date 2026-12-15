@@ -52,12 +52,13 @@ static DND: Mutex<(DndMode, u64)> = Mutex::new((DndMode::Off, 0));
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// Кэш автозапуска: `query` ходит в планировщик через COM, в сборке меню это дорого.
 static AUTOSTART: AtomicBool = AtomicBool::new(false);
-static ICON: Mutex<IconState> = Mutex::new(IconState { shown: None, changed_at: None, scheduled: false });
+static ICON: Mutex<IconState> = Mutex::new(IconState { shown: None, changed_at: None, scheduled: false, retries: 0 });
 
 struct IconState {
     shown: Option<TrayIcon>,
     changed_at: Option<Instant>,
     scheduled: bool,
+    retries: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,11 +125,11 @@ fn summary(v: &TrayView) -> String {
     }
     let deg = count(Status5::Degraded);
     if deg > 0 {
-        parts.push(format!("{deg} деградация"));
+        parts.push(format!("{deg} {}", plural(deg, ["деградация", "деградации", "деградаций"])));
     }
     let sus = count(Status5::Suspect);
     if sus > 0 {
-        parts.push(format!("{sus} подозрение"));
+        parts.push(format!("{sus} {}", plural(sus, ["подозрение", "подозрения", "подозрений"])));
     }
     if parts.is_empty() {
         "все в сети".to_string()
@@ -214,9 +215,32 @@ fn apply_icon(app: &AppHandle, target: TrayIcon) {
                     let mut state = ICON.lock().unwrap();
                     state.shown = Some(target);
                     state.changed_at = Some(Instant::now());
+                    state.retries = 0;
                     tracing::debug!(?target, "tray.updated");
                 }
-                Err(error) => tracing::warn!(%error, "tray.icon_failed"),
+                Err(error) => {
+                    tracing::warn!(%error, "tray.icon_failed");
+                    let delay = {
+                        let mut state = ICON.lock().unwrap();
+                        let backoff = [1u64, 3, 6, 12];
+                        let idx = state.retries as usize;
+                        if !state.scheduled && idx < backoff.len() {
+                            state.scheduled = true;
+                            state.retries += 1;
+                            Some(Duration::from_secs(backoff[idx]))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(delay) = delay {
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(delay);
+                            ICON.lock().unwrap().scheduled = false;
+                            refresh_appearance(&handle);
+                        });
+                    }
+                }
             }
         }
     } else if !g.scheduled {
@@ -645,6 +669,20 @@ mod tests {
     #[test]
     fn summary_matches_layout() {
         assert_eq!(summary(&view()), "2 сбоя · 1 деградация · 1 подозрение");
+        let v = TrayView {
+            modules: vec![
+                m("A", Some(Status5::Degraded), 0),
+                m("B", Some(Status5::Degraded), 0),
+                m("C", Some(Status5::Degraded), 0),
+                m("D", Some(Status5::Degraded), 0),
+                m("E", Some(Status5::Suspect), 0),
+                m("F", Some(Status5::Suspect), 0),
+            ],
+            worst: Some(Status5::Degraded),
+            attn_total: 0,
+            polled_at: None,
+        };
+        assert_eq!(summary(&v), "4 деградации · 2 подозрения");
     }
 
     #[test]

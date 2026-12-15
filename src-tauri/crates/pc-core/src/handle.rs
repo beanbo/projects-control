@@ -30,6 +30,8 @@ pub enum CoreIn {
     ToastActivated { intent: UiIntent },
     UiIntentAck { token: u64 },
     SetHidden(bool),
+    /// Режим обслуживания (например, Игровой режим): приостановка опроса и подавление тостов + окно стабилизации.
+    SetMaintenance { active: bool, grace_sec: u64 },
     Shutdown { reply: oneshot::Sender<()> },
 }
 
@@ -136,6 +138,10 @@ impl CoreHandle {
 
     pub async fn set_hidden(&self, hidden: bool) {
         self.send(CoreIn::SetHidden(hidden)).await;
+    }
+
+    pub async fn set_maintenance(&self, active: bool, grace_sec: u64) {
+        self.send(CoreIn::SetMaintenance { active, grace_sec }).await;
     }
 
     pub async fn shutdown(&self) {

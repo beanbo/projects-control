@@ -141,41 +141,49 @@ fn allow_foreground() {
     }
 }
 
+/// Создать главное окно с повторами при кратковременной занятости WebView2 (`0x800700AA`).
+pub fn create_main_window(app: &AppHandle, id: &Identity, visible: bool) -> tauri::Result<tauri::WebviewWindow> {
+    if let Some(existing) = app.get_webview_window("main") {
+        return Ok(existing);
+    }
+    let delays_ms = [250u64, 600, 1200];
+    let mut last_err = None;
+    for attempt in 0..=delays_ms.len() {
+        match WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
+            .title(id.display_name)
+            .inner_size(1440.0, 900.0)
+            .min_inner_size(1100.0, 700.0)
+            .center()
+            .decorations(false)
+            .shadow(true)
+            .background_color(tauri::window::Color(14, 16, 19, 255))
+            .visible(visible)
+            .data_directory(id.webview_dir())
+            .build()
+        {
+            Ok(win) => {
+                tracing::info!(attempt, visible, webview_dir = %id.webview_dir().display(), "startup.window_shown");
+                return Ok(win);
+            }
+            Err(e) => {
+                tracing::warn!(attempt, err = %e, "startup.window_retry");
+                last_err = Some(e);
+                if let Some(&delay) = delays_ms.get(attempt) {
+                    std::thread::sleep(std::time::Duration::from_millis(delay));
+                }
+            }
+        }
+    }
+    let err = last_err.expect("at least one attempt");
+    tracing::error!(err = %err, "startup.window_failed");
+    Err(err)
+}
+
 pub fn run(id: &'static Identity, args: Args) -> i32 {
     allow_foreground();
-    let exe = std::env::current_exe().unwrap_or_default();
-    let _ = std::fs::create_dir_all(id.state_dir());
-    let icon = id.state_dir().join("icon.png");
-    // Бренд мог смениться между версиями — иначе тост и ярлык остались бы со старой иконкой.
-    if std::fs::read(&icon).map(|cur| cur != ICON_PNG).unwrap_or(true) {
-        let _ = std::fs::write(&icon, ICON_PNG);
-    }
-    match aumid::register(id, &exe, &icon) {
-        Ok(()) => tracing::info!(aumid = id.aumid, "startup.aumid_registered"),
-        Err(e) => tracing::warn!(err = %e, "startup.aumid_error"),
-    }
-    match aumid::ensure_shortcut(id, &exe) {
-        Ok(p) => tracing::info!(path = %p.display(), "startup.shortcut"),
-        Err(e) => tracing::warn!(err = %e, "startup.shortcut_error"),
-    }
-    if let Err(e) = aumid::set_process_aumid(id.aumid) {
-        tracing::warn!(err = %e, "startup.aumid_process_error");
-    }
-    match toast_activator::start(id.activator_clsid, on_toast_activated) {
-        Ok(()) => tracing::info!(clsid = id.activator_clsid, "startup.activator_registered"),
-        Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
-    }
-    MINIMIZE_TO_TRAY.store(read_min_tray(id), Ordering::SeqCst);
-    let start_hidden = args.autostart && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
+    let icon_for_second = id.state_dir().join("icon.png");
     let want_spike_toast = args.spike.as_deref() == Some("toast");
-    let icon_for_spike = icon.clone();
-    let icon_for_second = icon.clone();
-
-    // Запуск ядра: собственный tokio runtime, репозитории в каталоге профиля (§3.1).
-    let os = std::sync::Arc::new(crate::bridge::OsAdapter);
-    let sink = pc_core::ports::SinkHolder::new();
-    let tickets = pc_tickets::TicketsService::new(sink.clone(), os.clone(), read_tickets_settings(id));
-    let core = pc_core::start(id.state_dir(), os, sink, vec![tickets.clone()]);
+    let autostart = args.autostart;
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -186,21 +194,41 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                 spike_toast(id, &icon_for_second);
             }
         }))
-        .manage(crate::app_state::AppState { core, tickets })
-        .manage(game_mode::GameMode::new(id))
         .setup(move |app| {
-            let win = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
-                .title(id.display_name)
-                .inner_size(1440.0, 900.0)
-                .min_inner_size(1100.0, 700.0)
-                .center()
-                .decorations(false)
-                .shadow(true)
-                .background_color(tauri::window::Color(14, 16, 19, 255))
-                .visible(!start_hidden)
-                .data_directory(id.webview_dir())
-                .build()?;
-            tracing::info!(webview_dir = %id.webview_dir().display(), "startup.window_shown");
+            // Всё состояние, регистрация AUMID/COM и запуск ядра выполняются ПОСЛЕ проверки
+            // single_instance: второй экземпляр завершается до setup и не трогает файлы профиля.
+            let exe = std::env::current_exe().unwrap_or_default();
+            let _ = std::fs::create_dir_all(id.state_dir());
+            let icon = id.state_dir().join("icon.png");
+            if std::fs::read(&icon).map(|cur| cur != ICON_PNG).unwrap_or(true) {
+                let _ = std::fs::write(&icon, ICON_PNG);
+            }
+            match aumid::register(id, &exe, &icon) {
+                Ok(()) => tracing::info!(aumid = id.aumid, "startup.aumid_registered"),
+                Err(e) => tracing::warn!(err = %e, "startup.aumid_error"),
+            }
+            match aumid::ensure_shortcut(id, &exe) {
+                Ok(p) => tracing::info!(path = %p.display(), "startup.shortcut"),
+                Err(e) => tracing::warn!(err = %e, "startup.shortcut_error"),
+            }
+            if let Err(e) = aumid::set_process_aumid(id.aumid) {
+                tracing::warn!(err = %e, "startup.aumid_process_error");
+            }
+            match toast_activator::start(id.activator_clsid, on_toast_activated) {
+                Ok(()) => tracing::info!(clsid = id.activator_clsid, "startup.activator_registered"),
+                Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
+            }
+            MINIMIZE_TO_TRAY.store(read_min_tray(id), Ordering::SeqCst);
+            let start_hidden = autostart && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
+
+            let os = std::sync::Arc::new(crate::bridge::OsAdapter);
+            let sink = pc_core::ports::SinkHolder::new();
+            let tickets = pc_tickets::TicketsService::new(sink.clone(), os.clone(), read_tickets_settings(id));
+            let core = pc_core::start(id.state_dir(), os, sink, vec![tickets.clone()]);
+            app.manage(crate::app_state::AppState { core, tickets });
+            app.manage(game_mode::GameMode::new(id));
+
+            let win = create_main_window(app.handle(), id, !start_hidden)?;
             let _ = APP.set(app.handle().clone());
             if let Err(e) = tray::setup(app.handle()) {
                 tracing::warn!(err = %e, "tray.error");
@@ -214,7 +242,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                 on_toast_activated(a);
             }
             if want_spike_toast {
-                spike_toast(id, &icon_for_spike);
+                spike_toast(id, &icon);
             }
             Ok(())
         })

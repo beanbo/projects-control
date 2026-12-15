@@ -69,6 +69,8 @@ pub struct Core {
     last_wall: SystemTime,
     last_mono: Instant,
     check_budget: crate::notify::BudgetState,
+    maintenance: bool,
+    maintenance_until: Option<Instant>,
 }
 
 fn mono_ms() -> u64 {
@@ -119,6 +121,8 @@ impl Core {
             last_wall: SystemTime::now(),
             last_mono: Instant::now(),
             check_budget: Default::default(),
+            maintenance: false,
+            maintenance_until: None,
         }
     }
 
@@ -261,6 +265,18 @@ impl Core {
                 let _ = reply.send(());
             }
             CoreIn::SetHidden(h) => self.set_hidden(h),
+            CoreIn::SetMaintenance { active, grace_sec } => {
+                self.maintenance = active;
+                self.maintenance_until = if active {
+                    None
+                } else {
+                    Some(Instant::now() + Duration::from_secs(grace_sec))
+                };
+                tracing::info!(active, grace_sec, "core.maintenance");
+                for e in self.actors.values() {
+                    let _ = e.tx.send(ActorMsg::SetMaintenance { active, grace_sec }).await;
+                }
+            }
             CoreIn::Shutdown { reply } => {
                 self.shutdown().await;
                 let _ = reply.send(());
@@ -314,6 +330,9 @@ impl Core {
         let cancel = CancellationToken::new();
         let last_tick = Arc::new(AtomicU64::new(mono_ms()));
         let (actor, tx) = ModuleActor::build(loaded.id.clone(), cfg, self.deps(last_tick.clone()), cancel.clone(), restarts);
+        if self.maintenance {
+            let _ = tx.try_send(ActorMsg::SetMaintenance { active: true, grace_sec: 0 });
+        }
         let id = loaded.id.clone();
         let ah = self.set.spawn(async move {
             actor.run().await;
@@ -417,6 +436,11 @@ impl Core {
             }
         }
 
+        if !self.actors.is_empty() {
+            let active: HashSet<String> = self.actors.keys().chain(self.stopped.keys()).map(|id| id.as_str().to_string()).collect();
+            self.seen.prune_removed(&active, wall_ms());
+        }
+
         if self.outbox.has_sink() {
             let agents = self.agents();
             self.outbox.send(CoreMessageBody::AgentsChanged { agents });
@@ -491,6 +515,10 @@ impl Core {
         self.last_wall = now_wall;
         self.last_mono = now_mono;
 
+        self.seen.flush_debounced();
+        if self.maintenance {
+            return;
+        }
         let now = mono_ms();
         let ids: Vec<ModuleId> = self.actors.keys().cloned().collect();
         for id in ids {
@@ -511,7 +539,8 @@ impl Core {
                 }
             }
         }
-        if !resumed {
+        let in_grace = self.maintenance_until.is_some_and(|u| Instant::now() < u);
+        if !resumed && !in_grace {
             self.notify_checks();
         }
     }
@@ -721,6 +750,7 @@ fn initial_view(l: &Loaded, read_ms: u64) -> ModuleView {
 
 /// Загрузить настройки и создать репозитории. Возвращает (settings, seen, edits, notices).
 pub fn load_state(dir: &std::path::Path, store_thread: Arc<StoreThread>) -> (Arc<Repository<Settings>>, SharedSeen, SharedEdits, Vec<Notice>) {
+    crate::store::repo::cleanup_stale_temps(dir);
     let mut notices = Vec::new();
     let (settings, n1) = Repository::<Settings>::load(dir, RepoConfig { debounce: None, corrupt_notice: "Настройки сброшены: файл повреждён" }, store_thread.clone());
     let (seen_repo, n2) = Repository::load(dir, RepoConfig { debounce: Some(Duration::from_secs(2)), corrupt_notice: "seen-events сброшен" }, store_thread.clone());

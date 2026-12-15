@@ -105,7 +105,67 @@ impl SeenStore {
             }
             gc_module(m, now_ms());
         });
-        let _ = self.repo.flush();
+        let _ = self.repo.flush_debounced();
+    }
+
+    /// Дописать отложенные изменения по истечении окна debounce.
+    pub fn flush_debounced(&self) {
+        let _ = self.repo.flush_debounced();
+    }
+
+    /// Обновить `last_seen_manifest` у активных модулей и удалить из `seen-events.json`
+    /// модули, которых нет в манифестах дольше 7 дней (или пустые легаси-записи).
+    pub fn prune_removed(&self, active_ids: &std::collections::HashSet<String>, now: u64) -> bool {
+        let now_iso = pc_contract::time::now_rfc3339();
+        let mut changed = false;
+        self.repo.update(|s| {
+            let keys: Vec<String> = s.modules.keys().cloned().collect();
+            for key in keys {
+                if active_ids.contains(&key) {
+                    if let Some(m) = s.modules.get_mut(&key) {
+                        // Не переписываем файл каждую минуту: достаточно обновлять метку раз в день.
+                        let stale_stamp = m
+                            .last_seen_manifest
+                            .as_deref()
+                            .and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok())
+                            .map(|dt| now.saturating_sub(dt.timestamp_millis().max(0) as u64) > DAY_MS)
+                            .unwrap_or(true);
+                        if stale_stamp {
+                            m.last_seen_manifest = Some(now_iso.clone());
+                            changed = true;
+                        }
+                    }
+                    continue;
+                }
+                let remove = match s.modules.get_mut(&key) {
+                    None => false,
+                    Some(m) => {
+                        if m.seen.is_empty() && m.toasted.is_empty() {
+                            true
+                        } else if let Some(ts) = m.last_seen_manifest.as_deref().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()) {
+                            now.saturating_sub(ts.timestamp_millis().max(0) as u64) > REMOVED_MODULE_TTL_MS
+                        } else {
+                            let newest = m.seen.values().chain(m.toasted.values()).copied().max().unwrap_or(0);
+                            if newest == 0 || now.saturating_sub(newest) > REMOVED_MODULE_TTL_MS {
+                                true
+                            } else {
+                                m.last_seen_manifest = Some(now_iso.clone());
+                                changed = true;
+                                false
+                            }
+                        }
+                    }
+                };
+                if remove {
+                    s.modules.remove(&key);
+                    changed = true;
+                }
+            }
+        });
+        if changed {
+            let _ = self.repo.flush_debounced();
+        }
+        changed
     }
 
     /// Обновить `last` модуля и записать немедленно (редкое событие).
@@ -142,7 +202,9 @@ fn now_ms() -> u64 {
     chrono::Utc::now().timestamp_millis().max(0) as u64
 }
 
-const MONTH_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+const DAY_MS: u64 = 24 * 60 * 60 * 1000;
+const REMOVED_MODULE_TTL_MS: u64 = 7 * DAY_MS;
+const MONTH_MS: u64 = 30 * DAY_MS;
 /// Предел на ключи агента (§3.10).
 const AGENT_MAX: usize = 1000;
 /// Отдельный предел на синтетические ключи ядра (`pc:*`).
@@ -227,5 +289,33 @@ mod tests {
         }
         gc_module(&mut m, now);
         assert!(!m.seen.contains_key("old"));
+    }
+
+    #[test]
+    fn prune_removed_drops_empty_and_expired_modules() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(crate::store::StoreThread::spawn());
+        let (repo, _) = Repository::<SeenState>::load(dir.path(), crate::store::RepoConfig { debounce: None, corrupt_notice: "x" }, store);
+        let seen = SeenStore::new(repo);
+        let now = 100 * DAY_MS;
+        seen.repo().update(|s| {
+            s.modules.insert("active".into(), ModuleSeen::default());
+            s.modules.insert("empty_old".into(), ModuleSeen::default());
+            let mut expired = ModuleSeen::default();
+            expired.seen.insert("k".into(), now - 10 * DAY_MS);
+            s.modules.insert("expired".into(), expired);
+            let mut fresh = ModuleSeen::default();
+            fresh.seen.insert("k".into(), now - DAY_MS);
+            s.modules.insert("recently_detached".into(), fresh);
+        });
+        let active: std::collections::HashSet<String> = ["active".to_string()].into_iter().collect();
+        assert!(seen.prune_removed(&active, now));
+        seen.repo().with(|s| {
+            assert!(s.modules.contains_key("active"));
+            assert!(!s.modules.contains_key("empty_old"));
+            assert!(!s.modules.contains_key("expired"));
+            assert!(s.modules.contains_key("recently_detached"));
+            assert!(s.modules["recently_detached"].last_seen_manifest.is_some());
+        });
     }
 }
