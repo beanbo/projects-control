@@ -113,6 +113,7 @@ pub struct ModuleActor {
     open_log: Option<OpenLog>,
     primed: bool,
     last_ok: Option<String>,
+    last_status_at: Option<String>,
     last_error: Option<String>,
     latency_ms: Option<u32>,
     tstate: TransportStatus,
@@ -174,6 +175,7 @@ impl ModuleActor {
             open_log: None,
             primed: false,
             last_ok: None,
+            last_status_at: None,
             last_error: None,
             latency_ms: None,
             tstate: TransportStatus::Ok,
@@ -346,10 +348,11 @@ impl ModuleActor {
         }
         drop(permit);
         let latency = t0.elapsed().as_millis() as u32;
+        self.last_status_at = Some(now_rfc3339());
         match res {
             Ok(raw) => {
                 self.latency_ms = Some(latency);
-                self.last_ok = Some(now_rfc3339());
+                self.last_ok.clone_from(&self.last_status_at);
                 let norm = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| normalize::status(&raw))) {
                     Ok(n) => n,
                     Err(_) => {
@@ -372,6 +375,9 @@ impl ModuleActor {
                     self.poll_data().await;
                     self.poll_events().await;
                 }
+            }
+            Err(e) if e.kind == ErrKind::NotFound => {
+                self.on_fail(transport::TransportError::new(ErrKind::Decode, "агент не отдаёт /status (HTTP 404)"));
             }
             Err(e) => self.on_fail(e),
         }
@@ -494,6 +500,7 @@ impl ModuleActor {
             self.budget = BudgetState { minute, count: 0 };
         }
         let decision = notify::decide(notify::PolicyInput {
+            source: notify::Source::Event,
             kind,
             level,
             key: &key,
@@ -853,15 +860,21 @@ impl ModuleActor {
             return Err(CoreError::unsupported("только чтение"));
         }
         validate::validate(&var.vtype, value).map_err(CoreError::invalid)?;
-        let Some(_permit) = self.acquire(Lane::Ui).await else { return Err(CoreError::busy()) };
-        let raw = self.transport.put_var(self.cx(Lane::Ui, 5000), name, value).await.map_err(map_err)?;
+        let Some(permit) = self.acquire(Lane::Ui).await else { return Err(CoreError::busy()) };
+        let raw = self.transport.put_var(self.cx(Lane::Ui, 6000), name, value).await.map_err(map_err)?;
+        drop(permit);
         let n = normalize::put_result(&raw);
         let applied = match n.value.applied {
             pc_contract::model::Applied::Live => "live",
             pc_contract::model::Applied::RestartRequired => "restart_required",
             pc_contract::model::Applied::ReloadRequired => "reload_required",
         };
-        if applied != "live" {
+        if applied == "live" {
+            // Применение на лету меняет состояние агента сразу — перечитываем секции без ожидания тика.
+            self.poll_vars_actions().await;
+            self.poll_status().await;
+            self.poll_data().await;
+        } else {
             let mark = EditMark {
                 ts: now_rfc3339(),
                 applied: applied.to_string(),
@@ -1083,6 +1096,7 @@ impl ModuleActor {
             compat: self.transport.compat(),
             latency_ms: self.latency_ms,
             last_ok: self.last_ok.clone(),
+            last_status_at: self.last_status_at.clone(),
             last_error: self.last_error.clone(),
             lints,
             manifest_error: None,

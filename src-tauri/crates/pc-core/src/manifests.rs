@@ -37,6 +37,7 @@ impl std::fmt::Display for ManifestError {
 #[derive(Clone)]
 pub struct Loaded {
     pub id: ModuleId,
+    pub source: String,
     pub path: PathBuf,
     pub manifest: Arc<Manifest>,
     pub lints: Vec<Lint>,
@@ -50,6 +51,7 @@ pub struct Loaded {
 
 #[derive(Clone)]
 pub struct Failed {
+    pub source: String,
     pub path: PathBuf,
     pub error: ManifestError,
 }
@@ -63,7 +65,7 @@ pub struct ScanResult {
 fn resolve_manifest_path(entry: &str) -> PathBuf {
     let expanded = manifest::expand_env(entry.trim());
     let p = PathBuf::from(&expanded);
-    if p.extension().map(|e| e == "json").unwrap_or(false) {
+    if p.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json")) {
         p
     } else {
         p.join("pc-module.json")
@@ -100,29 +102,30 @@ pub fn scan(paths: &[String]) -> ScanResult {
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                failed.push(Failed { path, error: ManifestError::Io("файл не найден".into()) });
+                failed.push(Failed { source: entry.clone(), path, error: ManifestError::Io("файл не найден".into()) });
                 continue;
             }
             Err(e) => {
-                failed.push(Failed { path, error: ManifestError::Io(e.to_string()) });
+                failed.push(Failed { source: entry.clone(), path, error: ManifestError::Io(e.to_string()) });
                 continue;
             }
         };
         if text.trim().is_empty() {
-            failed.push(Failed { path, error: ManifestError::InProgress });
+            failed.push(Failed { source: entry.clone(), path, error: ManifestError::InProgress });
             continue;
         }
         match manifest::parse(&text) {
             Ok((m, lints)) => {
                 let key = m.id.to_lowercase();
                 if let Some(first) = seen_ids.get(&key) {
-                    failed.push(Failed { path, error: ManifestError::DuplicateId { id: m.id.clone(), first: first.clone() } });
+                    failed.push(Failed { source: entry.clone(), path, error: ManifestError::DuplicateId { id: m.id.clone(), first: first.clone() } });
                     continue;
                 }
                 seen_ids.insert(key, path.clone());
                 let (declared, present, feature_lints) = stat_features(&m);
                 loaded.push(Loaded {
                     id: ModuleId::new(m.id.clone()),
+                    source: entry.clone(),
                     path,
                     manifest: Arc::new(m),
                     lints,
@@ -131,8 +134,8 @@ pub fn scan(paths: &[String]) -> ScanResult {
                     feature_lints,
                 });
             }
-            Err(ManifestParseError::Json(e)) => failed.push(Failed { path, error: ManifestError::Json(e) }),
-            Err(ManifestParseError::Invalid(v)) => failed.push(Failed { path, error: ManifestError::Invalid(v) }),
+            Err(ManifestParseError::Json(e)) => failed.push(Failed { source: entry.clone(), path, error: ManifestError::Json(e) }),
+            Err(ManifestParseError::Invalid(v)) => failed.push(Failed { source: entry.clone(), path, error: ManifestError::Invalid(v) }),
         }
     }
     ScanResult { loaded, failed }
@@ -205,6 +208,8 @@ pub fn agent_row_loaded(l: &Loaded, state: TransportStatus) -> AgentRow {
     }
     AgentRow {
         module_id: l.id.clone(),
+        source: l.source.clone(),
+        duplicate_of: None,
         name: l.manifest.name.clone(),
         kind,
         address,
@@ -220,10 +225,15 @@ pub fn agent_row_loaded(l: &Loaded, state: TransportStatus) -> AgentRow {
 }
 
 /// Строка таблицы агентов для ошибочного пути (актора нет).
-pub fn agent_row_failed(f: &Failed) -> AgentRow {
+pub fn agent_row_failed(f: &Failed, known_id: Option<&String>) -> AgentRow {
     let id = f.path.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()).unwrap_or("—").to_string();
     AgentRow {
         module_id: ModuleId::new(id.clone()),
+        source: f.source.clone(),
+        duplicate_of: match &f.error {
+            ManifestError::DuplicateId { id, .. } => Some(id.to_ascii_lowercase()),
+            _ => known_id.cloned(),
+        },
         name: id,
         kind: "—".into(),
         address: f.path.display().to_string(),

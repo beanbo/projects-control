@@ -46,6 +46,10 @@ pub struct SeenState {
     pub schema: u32,
     #[serde(default)]
     pub modules: BTreeMap<String, ModuleSeen>,
+    #[serde(default)]
+    pub(crate) check_delivery: crate::notify::checks::CheckDelivery,
+    #[serde(default)]
+    pub(crate) manifest_ids: BTreeMap<String, String>,
 }
 
 impl SeenState {
@@ -56,7 +60,7 @@ impl SeenState {
 
 impl Default for SeenState {
     fn default() -> Self {
-        SeenState { schema: 1, modules: BTreeMap::new() }
+        SeenState { schema: 1, modules: BTreeMap::new(), check_delivery: Default::default(), manifest_ids: BTreeMap::new() }
     }
 }
 

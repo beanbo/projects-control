@@ -68,6 +68,7 @@ pub struct Core {
     intent_token: u64,
     last_wall: SystemTime,
     last_mono: Instant,
+    check_budget: crate::notify::BudgetState,
 }
 
 fn mono_ms() -> u64 {
@@ -117,6 +118,7 @@ impl Core {
             intent_token: 0,
             last_wall: SystemTime::now(),
             last_mono: Instant::now(),
+            check_budget: Default::default(),
         }
     }
 
@@ -333,7 +335,24 @@ impl Core {
             }
         }
         let paths = self.settings.with(|s| s.manifest_paths.clone());
+        let configured: HashSet<String> = paths.iter().cloned().collect();
         let scan = self.io.run(ForeignLane::Cfg, move || manifests::scan(&paths)).await;
+        let seen = self.seen.repo();
+        let old_ids = seen.with(|s| s.manifest_ids.clone());
+        let mut known_ids = old_ids.clone();
+        known_ids.retain(|path, _| configured.contains(path));
+        for l in &scan.loaded {
+            known_ids.insert(l.source.clone(), l.id.as_str().to_ascii_lowercase());
+        }
+        for f in &scan.failed {
+            if let manifests::ManifestError::DuplicateId { id, .. } = &f.error {
+                known_ids.insert(f.source.clone(), id.to_ascii_lowercase());
+            }
+        }
+        if old_ids != known_ids {
+            seen.update(|s| s.manifest_ids = known_ids);
+            let _ = seen.flush();
+        }
         self.failed = scan.failed;
         let new_ids: HashSet<ModuleId> = scan.loaded.iter().map(|l| l.id.clone()).collect();
 
@@ -344,21 +363,19 @@ impl Core {
             }
             match self.actors.get_mut(&l.id) {
                 None => {
-                    let subscribed = self.outbox.has_sink();
                     self.insert_initial_view(l);
                     self.spawn_actor(l.clone(), 0);
                     for h in &self.hooks {
                         h.on_module_changed(&l.id, Some(l.manifest.clone()));
                     }
-                    if subscribed {
-                        if let Some(module) = self.store.snapshot().into_iter().find(|v| v.id == l.id) {
-                            self.outbox.send(CoreMessageBody::ModuleAdded { module });
-                        }
+                    if let Some(module) = self.store.snapshot().into_iter().find(|v| v.id == l.id) {
+                        self.outbox.add_module(module);
                     }
                 }
                 Some(entry) => {
-                    let manifest_changed = entry.loaded.manifest != l.manifest;
+                    let manifest_changed = entry.loaded.manifest != l.manifest || entry.loaded.path != l.path;
                     let view_changed = entry.loaded.features != l.features || entry.loaded.lints.len() != l.lints.len();
+                    entry.loaded.source.clone_from(&l.source);
                     if manifest_changed || view_changed {
                         entry.loaded = l.clone();
                         let tx = entry.tx.clone();
@@ -378,13 +395,17 @@ impl Core {
             }
         }
 
-        let existing: Vec<ModuleId> = self.actors.keys().cloned().collect();
-        for id in existing {
+        let existing: Vec<_> = self.actors.values().map(|a| &a.loaded).chain(self.stopped.values())
+            .map(|loaded| (loaded.id.clone(), configured.contains(&loaded.source)))
+            .collect();
+        for (id, still_configured) in existing {
             if new_ids.contains(&id) {
                 continue;
             }
             let since = *self.missing_since.entry(id.clone()).or_insert_with(Instant::now);
-            if since.elapsed() >= Duration::from_secs(120) {
+            // §3.2: ожидание защищает от временной ошибки чтения. Изменённый оператором
+            // список путей можно применить сразу.
+            if !still_configured || since.elapsed() >= Duration::from_secs(120) {
                 self.stop_actor(&id).await;
                 self.store.remove(&id);
                 self.missing_since.remove(&id);
@@ -392,9 +413,7 @@ impl Core {
                 for h in &self.hooks {
                     h.on_module_changed(&id, None);
                 }
-                if self.outbox.has_sink() {
-                    self.outbox.send(CoreMessageBody::ModuleRemoved { id: id.clone() });
-                }
+                self.outbox.remove_module(&id);
             }
         }
 
@@ -463,7 +482,8 @@ impl Core {
         let now_mono = Instant::now();
         let wall_gap = now_wall.duration_since(self.last_wall).unwrap_or_default();
         let mono_gap = now_mono.duration_since(self.last_mono);
-        if wall_gap.saturating_sub(mono_gap) > Duration::from_secs(60) || mono_gap > Duration::from_secs(70) {
+        let resumed = wall_gap.saturating_sub(mono_gap) > Duration::from_secs(60) || mono_gap > Duration::from_secs(70);
+        if resumed {
             for e in self.actors.values() {
                 let _ = e.tx.try_send(ActorMsg::Resumed { gap: wall_gap });
             }
@@ -491,6 +511,33 @@ impl Core {
                 }
             }
         }
+        if !resumed {
+            self.notify_checks();
+        }
+    }
+
+    fn notify_checks(&mut self) {
+        let settings = self.settings.with(|s| s.toasts.clone());
+        let repo = self.seen.repo();
+        let before = repo.with(|state| state.check_delivery.clone());
+        let mut checks = before.clone();
+        if !settings.selected_checks_only && !settings.quiet_summary {
+            if checks.clear_inactive(&settings) {
+                repo.update(|s| s.check_delivery = checks);
+                let _ = repo.flush();
+            }
+            return;
+        }
+        let toasts = crate::notify::checks::collect(
+            &self.store.snapshot(), &settings, &mut checks, chrono::Local::now().fixed_offset(), &mut self.check_budget,
+        );
+        if checks != before {
+            repo.update(|s| s.check_delivery = checks);
+            let _ = repo.flush();
+        }
+        for toast in toasts {
+            self.os.toast(toast);
+        }
     }
 
     async fn settings_update(&mut self, patch: serde_json::Value, base: u64) -> crate::err::CmdResult<Settings> {
@@ -510,8 +557,14 @@ impl Core {
             Ok(s) => s,
             Err(e) => return Err(crate::err::CoreError::invalid(format!("невалидные настройки: {e}"))),
         };
-        self.settings.update(|s| *s = merged);
-        let _ = self.settings.flush();
+        self.settings.replace(merged).map_err(|e| crate::err::CoreError::os(format!("Настройки не сохранены: {e}")))?;
+        let toasts = self.settings.with(|s| s.toasts.clone());
+        let seen = self.seen.repo();
+        let mut delivery = seen.with(|s| s.check_delivery.clone());
+        if delivery.clear_inactive(&toasts) {
+            seen.update(|s| s.check_delivery = delivery);
+            let _ = seen.flush();
+        }
         let new_paths = self.settings.with(|s| s.manifest_paths.clone());
         self.reconfigure_all();
         if new_paths != old_paths {
@@ -557,7 +610,9 @@ impl Core {
         for l in self.stopped.values() {
             out.push(manifests::agent_row_loaded(l, TransportStatus::Down));
         }
-        out.extend(self.failed.iter().map(manifests::agent_row_failed));
+        self.seen.repo().with(|s| {
+            out.extend(self.failed.iter().map(|f| manifests::agent_row_failed(f, s.manifest_ids.get(&f.source))));
+        });
         out.sort_by(|a, b| a.name.cmp(&b.name));
         out
     }
@@ -651,6 +706,7 @@ fn initial_view(l: &Loaded, read_ms: u64) -> ModuleView {
             compat: Compat::Same,
             latency_ms: None,
             last_ok: None,
+            last_status_at: None,
             last_error: None,
             lints: Vec::new(),
             manifest_error: None,

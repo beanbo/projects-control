@@ -7,4 +7,4 @@ import type { TransportStatus } from "./TransportStatus";
 /**
  * Строка таблицы агентов (SPEC3-5): есть у каждого пути, включая модули без актора.
  */
-export type AgentRow = { module_id: ModuleId, name: string, kind: string, address: string, resolved: Array<string>, state: TransportStatus, manifest_error: string | null, manifest_lints: Array<LintCount>, contract_lints: Array<LintCount>, compat: Compat, needs_token: boolean, acl_fixable: boolean, };
+export type AgentRow = { module_id: ModuleId, source: string, duplicate_of: string | null, name: string, kind: string, address: string, resolved: Array<string>, state: TransportStatus, manifest_error: string | null, manifest_lints: Array<LintCount>, contract_lints: Array<LintCount>, compat: Compat, needs_token: boolean, acl_fixable: boolean, };

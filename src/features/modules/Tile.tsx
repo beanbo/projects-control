@@ -4,18 +4,26 @@ import { statusColor } from './model';
 import { barHeight, parseHealth } from './health';
 import { count, fmtTime, NOUNS } from '@/lib/format';
 import { T } from '@/lib/texts';
+import { agentReadout, checkIsStale, checkTime, type Problem } from './checks';
 
 const cx = (...c: Array<string | false | null | undefined>) => c.filter(Boolean).join(' ');
 
 /** Плитка Обзора (app-spec.md п. 3.2): состояние, полоска здоровья, последнее событие и primary-действие. */
-export function Tile({ id }: { id: string }) {
+export function Tile({ id, now, problems, showProblems }: { id: string; now: number; problems: Problem[]; showProblems: boolean }) {
   const m = useStore((s) => s.modules[id]);
   const openModule = useStore((s) => s.openModule);
   const openConfirm = useStore((s) => s.openConfirm);
   if (!m) return null;
   const st = m.status?.status ?? null;
+  const checks = m.status?.procs ?? [];
+  const timed = checks.filter((p) => p.checked_at != null || p.fresh_for_sec != null);
+  const stale = timed.some((p) => p.level !== 'idle' && checkIsStale(p, now));
+  const shownStatus = st === 'ok' && problems.length > 0
+    ? problems.some((p) => p.level === 'err') ? 'err'
+      : problems.some((p) => p.level === 'degraded') ? 'degraded' : 'suspect'
+    : st;
   const bars = parseHealth(m.status?.health_24h);
-  const framed = st === 'err' || st === 'degraded';
+  const framed = shownStatus === 'err' || shownStatus === 'degraded';
   const last = m.events[0];
   const planned = m.manifest.planned;
 
@@ -65,7 +73,7 @@ export function Tile({ id }: { id: string }) {
   return (
     <div
       className={cx('tile', framed && 'tile--framed')}
-      style={framed ? { borderColor: statusColor(st!) } : undefined}
+      style={framed ? { borderColor: statusColor(shownStatus!) } : undefined}
       role="button"
       tabIndex={0}
       onClick={open}
@@ -76,8 +84,8 @@ export function Tile({ id }: { id: string }) {
         <div className="tile__type">{m.manifest.type}</div>
       </div>
       <div className="tile__status">
-        <span className="tile__word" style={{ color: st ? statusColor(st) : 'var(--text-3)' }}>
-          {m.status?.status_text ?? T.noData}
+        <span className="tile__word" style={{ color: shownStatus ? statusColor(shownStatus) : 'var(--text-3)' }}>
+          {shownStatus !== st ? (shownStatus === 'suspect' && stale ? 'Проверка устарела' : 'Есть проблемы') : m.status?.status_text ?? T.noData}
         </span>
         {m.attn.count > 0 && (
           <span className={cx('tile__badge', m.attn.err ? 'tile__badge--err' : 'tile__badge--warn')}>
@@ -86,6 +94,22 @@ export function Tile({ id }: { id: string }) {
         )}
       </div>
       <div className="tile__detail">{m.status?.status_detail || (st ? '' : T.noDataDetail)}</div>
+      <div className="tile__observations">
+        <span>{agentReadout(m, now)}</span>
+        {checks.length > 0 && timed.length === 0 && <span>Время проверок неизвестно</span>}
+      </div>
+      {timed.length > 0 && <ul className="tile__checks">
+        {timed.map((p, i) => <li key={p.id ?? i} className={checkIsStale(p, now) ? 'check--stale' : undefined} title={`${p.name} · ${p.detail}`}>
+          <span>{p.name}</span><time dateTime={p.checked_at}>{checkTime(p, now)}</time>
+        </li>)}
+      </ul>}
+      {showProblems && problems.length > 0 && <ul className="tile__problems">
+        {problems.map((p, i) => <li key={i}>
+          <strong style={{ color: statusColor(p.level) }}>{p.title}</strong>
+          {p.detail && <div>{p.detail}</div>}
+          {p.nextStep && <div className="tile__next-step">{p.nextStep}</div>}
+        </li>)}
+      </ul>}
       {m.status?.guard && (
         <div className="tile__guard">
           {T.guard}: {m.status.guard.mode}

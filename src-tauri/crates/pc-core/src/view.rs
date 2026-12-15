@@ -101,6 +101,9 @@ view! {
         pub compat: Compat,
         pub latency_ms: Option<u32>,
         pub last_ok: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        pub last_status_at: Option<String>,
         pub last_error: Option<String>,
         pub lints: Vec<LintCount>,
         pub manifest_error: Option<String>,
@@ -157,6 +160,8 @@ view! {
     /// Строка таблицы агентов (SPEC3-5): есть у каждого пути, включая модули без актора.
     pub struct AgentRow {
         pub module_id: ModuleId,
+        pub source: String,
+        pub duplicate_of: Option<String>,
         pub name: String,
         pub kind: String,
         pub address: String,
@@ -228,6 +233,7 @@ impl ModuleView {
                 compat: Compat::Same,
                 latency_ms: None,
                 last_ok: None,
+                last_status_at: None,
                 last_error: None,
                 lints: Vec::new(),
                 manifest_error: None,

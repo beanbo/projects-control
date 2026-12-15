@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore } from '@/app/store';
+import { agentReadout, checkIsStale, checkTime, useCheckClock } from './checks';
 import type { ModuleTab } from '@/app/ui-slice';
 import type { Action, Counter, DataTable, LogLine, ModuleView, Proc, Var } from '@/bridge/ipc-types';
 import { statusColor } from './model';
@@ -7,7 +8,7 @@ import { barHeight, parseHealth } from './health';
 import { logKey, logTime } from './log';
 import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
 import { applyHint, applyLabel, T } from '@/lib/texts';
-import { validateVar } from '@/lib/validation';
+import { enumOptions, validateVar } from '@/lib/validation';
 import { actionRun, editsDiscard, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
 import { TicketsTab } from '@/features/tickets/TicketsTab';
 import './ModulePage.css';
@@ -101,6 +102,9 @@ function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
   const actions = m.actions ?? [];
   const primary = actions.find((a) => a.kind === 'primary');
   const rest = actions.filter((a) => a.kind !== 'primary');
+  const quickEnums = (m.vars ?? []).filter(
+    (v) => v.hot && v.writable && !v.secret && v.apply === 'live' && m.transport.caps.put_var && (enumOptions(v.type)?.length ?? 0) >= 2,
+  );
 
   const trigger = (a: Action) => {
     if (a.kind === 'primary' || a.kind === 'danger') {
@@ -140,6 +144,9 @@ function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
             <JobLine j={job(primary)} />
           </div>
         )}
+        {quickEnums.map((v) => (
+          <QuickEnumSwitch key={v.name} moduleId={m.id as string} v={v} />
+        ))}
         <div className="act__row">
           {rest.map((a) => (
             <div key={a.id} className="act">
@@ -152,6 +159,52 @@ function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
         </div>
         {m.status?.restart_hint && <div className="mhead__hint">{m.status.restart_hint}</div>}
       </div>
+    </div>
+  );
+}
+
+function QuickEnumSwitch({ moduleId, v }: { moduleId: string; v: Var }) {
+  const opts = enumOptions(v.type) ?? [];
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  const pick = async (opt: string) => {
+    if (busy || opt === v.value) return;
+    setBusy(opt);
+    setErr(null);
+    try {
+      await varPut(moduleId, v.name, opt);
+    } catch (x) {
+      setErr((x as { text?: string })?.text ?? 'не удалось переключить');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="qenum">
+      <div className="qenum__head">
+        <span className="qenum__label">{v.flag || v.name}</span>
+        {busy && <span className="qenum__busy">переключаю…</span>}
+      </div>
+      <div className="qenum__group" role="group" aria-label={v.flag || v.name}>
+        {opts.map((opt) => {
+          const active = v.value === opt;
+          return (
+            <button
+              key={opt}
+              type="button"
+              className={cx('qenum__btn', active && 'qenum__btn--active')}
+              aria-pressed={active}
+              disabled={!!busy}
+              onClick={() => void pick(opt)}
+            >
+              {opt}
+            </button>
+          );
+        })}
+      </div>
+      {err && <div className="act__result act__result--err">{err}</div>}
     </div>
   );
 }
@@ -186,6 +239,7 @@ function healthCaption(s: NonNullable<ModuleView['status']>): string {
 
 function StateTab({ m }: { m: ModuleView }) {
   const s = m.status;
+  const now = useCheckClock();
   const caption = s ? healthCaption(s) : '';
   return (
     <div className="state">
@@ -202,18 +256,24 @@ function StateTab({ m }: { m: ModuleView }) {
       <div className="state__grid">
         <div className="card">
           <div className="card__title">Процессы и проверки</div>
-          {(s?.procs ?? []).map((p: Proc, i) => (
-            <div key={i} className="proc">
-              <span className="proc__dot" style={{ background: statusColor(p.level) }} />
+          <div className="proc__agent">{agentReadout(m, now)}</div>
+          {(s?.procs ?? []).map((p: Proc, i) => {
+            const stale = checkIsStale(p, now);
+            const color = statusColor(stale ? 'suspect' : p.level);
+            return <div key={p.id ?? i} className="proc">
+              <span className="proc__dot" style={{ background: color }} />
               <div className="proc__body">
                 <div className="proc__name">{p.name}</div>
                 <div className="proc__detail">{p.detail}</div>
+                <div className="proc__detail" style={stale ? { color } : undefined}>{checkTime(p, now)}</div>
+                {(stale || p.level === 'degraded' || p.level === 'err' || p.level === 'suspect') && p.next_step &&
+                  <div className="proc__detail">{p.next_step}</div>}
               </div>
-              <span className="proc__state" style={{ color: statusColor(p.level) }}>
-                {p.state}
+              <span className="proc__state" style={{ color }}>
+                {stale ? 'устарела' : p.state}
               </span>
-            </div>
-          ))}
+            </div>;
+          })}
         </div>
         <div className="counters">
           {(m.data?.counters ?? []).map((c: Counter, i) => (
@@ -350,6 +410,7 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
   const [revealed, setRevealed] = useState<string | null>(null);
   const edit = m.edits.find((e) => e.name === v.name);
 
+  const opts = enumOptions(v.type);
   const save = async () => {
     const e = validateVar(v.type, value);
     if (e) {
@@ -382,7 +443,21 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
       <div className="varrow__value">
         {editing ? (
           <div className="vareditor">
-            <input className={cx('vareditor__in', err && 'vareditor__in--err')} value={value} placeholder={v.value ?? ''} onChange={(e) => { setValue(e.target.value); setErr(validateVar(v.type, e.target.value)); }} />
+            {opts ? (
+              <select
+                className={cx('vareditor__in', err && 'vareditor__in--err')}
+                value={opts.includes(value) ? value : opts[0]}
+                onChange={(e) => { setValue(e.target.value); setErr(validateVar(v.type, e.target.value)); }}
+              >
+                {opts.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input className={cx('vareditor__in', err && 'vareditor__in--err')} value={value} placeholder={v.value ?? ''} onChange={(e) => { setValue(e.target.value); setErr(validateVar(v.type, e.target.value)); }} />
+            )}
             <div className="vareditor__foot">
               <span className={cx('vareditor__note', err && 'vareditor__note--err')}>{err ?? applyHint(v.apply)}</span>
               <span className="vareditor__btns">
@@ -412,7 +487,7 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
         {!editing && (
           <>
             {v.writable && m.transport.caps.put_var ? (
-              <button className="linkbtn" onClick={() => { setEditing(true); setValue(v.value ?? ''); }}>
+              <button className="linkbtn" onClick={() => { setEditing(true); setErr(null); setValue(opts && !opts.includes(v.value ?? '') ? opts[0] : (v.value ?? '')); }}>
                 изменить
               </button>
             ) : (

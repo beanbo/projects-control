@@ -123,6 +123,15 @@
 
 `procs[].level` — тот же набор из пяти значений.
 
+У проверки можно указать `id`, `checked_at`, `fresh_for_sec` и `next_step`.
+
+- `id` — стабильный идентификатор по тем же правилам, что у модуля, уникальный в ответе без учёта регистра. По нему оператор выбирает отдельную проверку для уведомлений.
+- `checked_at` — время фактического наблюдения по RFC 3339. При выдаче кэша возвращайте прежнюю метку.
+- `fresh_for_sec` — положительное целое число секунд, в течение которых это наблюдение актуально. По истечении срока пульт показывает, что результат устарел.
+- `next_step` — конкретное действие для диагностики проблемы, до 120 символов.
+
+Уведомления по выбранной проверке используют свежий результат `degraded` или `err`. Старые ответы с полями `name`, `detail`, `state` и `level` продолжают работать.
+
 ## 4. Event
 
 ```json
@@ -235,7 +244,7 @@ PUT с `apply: restart` агент сохраняет в источник и о�
 
 Ноль замечаний — цель интеграции. Смотреть в Настройках, столбец «Контракт».
 
-**Статус:** `status_unknown` (не одно из пяти значений), `status_text_missing`, `status_text_long` (больше трёх слов), `ts_invalid`, `health_invalid` (не 24 символа), `guard_placeholder` (прочерк вместо значения), `proc_invalid`, `last_restart_no_ts`, `number_expected`, `number_placeholder`.
+**Статус:** `status_unknown` (не одно из пяти значений), `status_text_missing`, `status_text_long` (больше трёх слов), `ts_invalid`, `health_invalid` (не 24 символа), `guard_placeholder` (прочерк вместо значения), `proc_invalid`, `proc_id_invalid`, `proc_checked_at_invalid`, `proc_fresh_for_invalid`, `last_restart_no_ts`, `number_expected`, `number_placeholder`.
 
 **События:** `event_ts_invalid`, `event_level_unknown`, `event_kind_unknown`, `event_text_missing`, `dedupe_reserved` (ключ начинается с `pc:`).
 

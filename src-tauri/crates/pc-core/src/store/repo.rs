@@ -104,6 +104,19 @@ impl<T: Persisted> Repository<T> {
         Ok(())
     }
 
+    /// Сначала сохранить изменение, затем опубликовать его в памяти. Вызывается
+    /// из единственного обработчика настроек, который сериализует изменения.
+    pub fn replace(&self, value: T) -> std::io::Result<()> {
+        let bytes = serde_json::to_vec_pretty(&value).map_err(std::io::Error::other)?;
+        let path = self.path.clone();
+        let stamp = self.store.run(move || write_atomic(&path, &bytes))?;
+        *self.state.lock().unwrap() = value;
+        *self.stamp.lock().unwrap() = Some(stamp);
+        self.dirty.store(false, Ordering::SeqCst);
+        self.rev.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
     /// Внешняя правка: `(mtime,len)` изменился → перечитать, `rev + 1`. Возвращает `true`, если перечитали.
     pub fn reload_if_changed(&self) -> std::io::Result<bool> {
         let cur = std::fs::metadata(&self.path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
@@ -166,7 +179,7 @@ fn backup(path: &Path, tag: &str) {
 }
 
 /// temp → sync_all → rename (на Windows — `MoveFileExW(REPLACE_EXISTING)`). Возвращает штамп нового файла.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<(SystemTime, u64)> {
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<(SystemTime, u64)> {
     use std::io::Write;
     let dir = path.parent().ok_or_else(|| std::io::Error::other("нет каталога"))?;
     std::fs::create_dir_all(dir)?;

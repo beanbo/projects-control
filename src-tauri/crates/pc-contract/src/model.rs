@@ -82,7 +82,35 @@ ts_export! {
 
 ts_export! {
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-    pub struct Proc { pub name: String, pub detail: String, pub state: String, pub level: Status5 }
+    pub struct Proc {
+        pub name: String,
+        pub detail: String,
+        pub state: String,
+        pub level: Status5,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        pub id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        pub checked_at: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        pub fresh_for_sec: Option<u32>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        pub next_step: Option<String>,
+    }
+}
+
+impl Proc {
+    /// Для извещений нужна проверка с фактическим временем, даже если агент отвечает по HTTP.
+    pub fn observed_at(&self, now_ms: i64) -> bool {
+        let Some(checked) = self.checked_at.as_deref().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()) else {
+            return false;
+        };
+        let age = now_ms - checked.timestamp_millis();
+        age >= 0 && self.fresh_for_sec.is_none_or(|sec| age < i64::from(sec) * 1000)
+    }
 }
 
 ts_export! {

@@ -32,6 +32,19 @@ export const uiIntentAck = (token: number) => call('ui_intent_ack', { token });
 
 export const appQuit = () => call('app_quit');
 
+export type GameModeKind = 'standard' | 'plus';
+export type GameTarget = { name: string; category?: string; state: string; detail: string | null };
+export interface GameView {
+  phase: 'off' | 'enabling' | 'on' | 'restoring' | 'needs_restore';
+  mode: GameModeKind | null;
+  vm: GameTarget | null;
+  service: GameTarget | null;
+  targets: GameTarget[];
+  error: string | null;
+}
+export const gameModeView = () => callR<GameView | null>('game_mode_view');
+export const gameModeToggle = (mode?: GameModeKind) => call('game_mode_toggle', { mode: mode ?? null });
+
 export const settingsUpdate = (patch: Record<string, unknown>, base: number) => callR<Settings>('settings_update', { patch, base });
 
 export const agentTokenSet = (moduleId: string, token: string) => callR<void>('agent_token_set', { moduleId, token });
@@ -43,6 +56,11 @@ export const autostartSet = (enabled: boolean) => callR<void>('autostart_set', {
 export const toastExample = () => callR<void>('toast_example');
 
 export const agentDirFixAcl = (moduleId: string) => callR<void>('agent_dir_fix_acl', { moduleId });
+
+export const pickManifestFile = () => callR<string | null>('plugin:dialog|open', {
+  options: { title: 'Подключить модуль', multiple: false, directory: false,
+    filters: [{ name: 'Манифест Projects control', extensions: ['json'] }] },
+});
 
 // --- тикеты (шаг 5) ---
 export interface Preset { id: string; label: string; result: string; text: string }

@@ -18,13 +18,14 @@ export function NotificationCenter() {
   if (!open) return null;
 
   const items = selectUnread(modules, orderArr);
+  const unread = items.reduce((total, group) => total + group.count, 0);
   const toasts = settings?.toasts;
-  const summary = toasts
+  const summary = toasts?.selected_checks_only ? 'по выбранным проверкам' : toasts
     ? [toasts.err && 'сбой', toasts.guard && 'сторож', toasts.warn && 'предупреждения', toasts.biz && 'события'].filter(Boolean).join(' · ') || 'выключены'
     : '';
   // «Не беспокоить» включается из трея; пока активно — тостов нет, события копятся здесь.
   const dndUntil = toasts && toasts.dnd_until_ms > Date.now() ? toasts.dnd_until_ms : 0;
-  const foot = dndUntil
+  const foot = !toasts?.enabled ? 'выключены' : dndUntil
     ? `тихо до ${new Date(dndUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
     : summary;
 
@@ -35,7 +36,7 @@ export function NotificationCenter() {
         <div className="nc__head">
           <div>
             <div className="nc__title">Уведомления</div>
-            <div className="nc__sub">{unreadText(items.length)} · по всем модулям</div>
+            <div className="nc__sub">{unreadText(unread)} · по всем модулям</div>
           </div>
           <div className="nc__headacts">
             <button className="btn" onClick={() => void notifMarkRead(null)}>
@@ -48,8 +49,8 @@ export function NotificationCenter() {
         </div>
         <div className="nc__list">
           {items.length === 0 && <div className="nc__empty">Непрочитанных нет</div>}
-          {items.map((it, i) => (
-            <div key={i} className="nc__item" role="button" tabIndex={0} onClick={() => openModule(it.moduleId, 'events')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openModule(it.moduleId, 'events'); } }}>
+          {items.map((it) => (
+            <div key={it.key} className="nc__item" role="button" tabIndex={0} onClick={() => openModule(it.moduleId, 'events')} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openModule(it.moduleId, 'events'); } }}>
               <span className="nc__dot" style={{ background: statusColor(it.event.level === 'err' ? 'err' : 'suspect') }} />
               <div className="nc__body">
                 <div className="nc__meta">
@@ -57,8 +58,9 @@ export function NotificationCenter() {
                   <span className="nc__when">
                     {fmtTime(it.event.ts)} · {it.event.src}
                   </span>
+                  {it.count > 1 && <span className="nc__repeat" aria-label={unreadText(it.count)}>×{it.count}</span>}
                 </div>
-                <div className="nc__text">{it.event.text}</div>
+                <div className="nc__text" title={it.event.text}>{it.event.text}</div>
               </div>
               <span className="nc__open">Открыть →</span>
             </div>

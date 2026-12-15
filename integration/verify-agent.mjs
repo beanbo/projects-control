@@ -133,12 +133,26 @@ async function checkStatus() {
   }
 
   if (json.procs !== undefined && json.procs !== null) {
+    const ids = new Set();
     if (!Array.isArray(json.procs)) add('proc_invalid', 'procs', 'ожидался массив');
     else json.procs.forEach((p, i) => {
       if (!isObj(p)) return add('proc_invalid', `procs[${i}]`);
       if (p.level !== undefined && !STATUS.includes(p.level)) add('proc_level_unknown', `procs[${i}].level`, `«${p.level}»`);
       checkText(p.name, `procs[${i}].name`, LIMIT.proc);
       checkText(p.detail, `procs[${i}].detail`, LIMIT.proc);
+      checkText(p.next_step, `procs[${i}].next_step`, LIMIT.proc);
+      if (p.id != null) {
+        if (typeof p.id !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/i.test(p.id) || ids.has(p.id.toLowerCase())) {
+          add('proc_id_invalid', `procs[${i}].id`);
+        } else ids.add(p.id.toLowerCase());
+      }
+      if (p.checked_at != null && (typeof p.checked_at !== 'string' || p.checked_at.length > 48
+          || !/T.*(?:Z|[+-]\d\d:\d\d)$/i.test(p.checked_at) || !Number.isFinite(Date.parse(p.checked_at)))) {
+        add('proc_checked_at_invalid', `procs[${i}].checked_at`);
+      }
+      if (p.fresh_for_sec != null && (!Number.isInteger(p.fresh_for_sec) || p.fresh_for_sec < 1 || p.fresh_for_sec > 0xffffffff)) {
+        add('proc_fresh_for_invalid', `procs[${i}].fresh_for_sec`);
+      }
     });
   }
   return json;

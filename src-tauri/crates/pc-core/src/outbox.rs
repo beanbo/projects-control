@@ -108,6 +108,24 @@ impl Outbox {
         self.sink.send(body);
     }
 
+    /// Зарегистрировать добавленный модуль в `last_sent`, уведомить UI и обновить трей (§3.2, §3.6).
+    pub fn add_module(&mut self, module: ModuleView) {
+        self.last_sent.insert(module.id.clone(), module.clone());
+        if self.has_sink() {
+            self.sink.send(CoreMessageBody::ModuleAdded { module });
+        }
+        self.update_tray();
+    }
+
+    /// Убрать удалённый модуль из `last_sent`, уведомить UI и пересчитать трей (§3.2, §3.6).
+    pub fn remove_module(&mut self, id: &ModuleId) {
+        self.last_sent.remove(id);
+        if self.has_sink() {
+            self.sink.send(CoreMessageBody::ModuleRemoved { id: id.clone() });
+        }
+        self.update_tray();
+    }
+
     fn worst(&self) -> Option<Status5> {
         self.last_sent
             .values()
@@ -318,5 +336,50 @@ mod tests {
         let last = msgs.last().unwrap();
         let CoreMessageBody::Batch { patches } = last else { panic!() };
         assert_eq!(patches[0].status.as_ref().unwrap().status, Status5::Ok);
+    }
+
+    #[derive(Default)]
+    struct CapOs(Mutex<Vec<TrayView>>);
+    impl OsPort for CapOs {
+        fn tray(&self, view: &TrayView) {
+            self.0.lock().unwrap().push(view.clone());
+        }
+    }
+
+    #[test]
+    fn remove_module_drops_from_tray_and_recomputes_worst() {
+        let store = Arc::new(ViewStore::new());
+        let ok_id = ModuleId::new("ok_mod");
+        let bad_id = ModuleId::new("bad_mod");
+        store.insert(ok_id.clone(), ModuleView::empty(ok_id.clone(), "Ok", "http", "http://127.0.0.1:1"));
+        store.insert(bad_id.clone(), ModuleView::empty(bad_id.clone(), "Bad", "http", "http://127.0.0.1:2"));
+        let os = Arc::new(CapOs::default());
+        let holder = crate::ports::SinkHolder::new();
+        let mut outbox = Outbox::new(os.clone(), holder);
+        let sink = Arc::new(CapSink::default());
+        outbox.set_sink(sink.clone());
+
+        store.update(&ok_id, |v| {
+            v.status = Some(status(Status5::Ok));
+            SectionMask::STATUS
+        });
+        store.update(&bad_id, |v| {
+            v.status = Some(status(Status5::Degraded));
+            SectionMask::STATUS
+        });
+        outbox.flush(&store);
+        assert_eq!(os.0.lock().unwrap().last().unwrap().worst, Some(Status5::Degraded));
+
+        store.remove(&bad_id);
+        outbox.remove_module(&bad_id);
+        let trays = os.0.lock().unwrap();
+        let last = trays.last().unwrap();
+        assert_eq!(last.worst, Some(Status5::Ok));
+        assert_eq!(last.modules.len(), 1);
+        assert_eq!(last.modules[0].id, ok_id);
+        assert!(matches!(
+            sink.0.lock().unwrap().last(),
+            Some(CoreMessageBody::ModuleRemoved { id }) if id == &bad_id
+        ));
     }
 }

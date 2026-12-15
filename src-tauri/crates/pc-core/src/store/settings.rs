@@ -44,14 +44,21 @@ pub struct ToastSettings {
     pub warn: bool,
     #[serde(default)]
     pub biz: bool,
+    #[serde(default)]
+    pub selected_checks_only: bool,
+    // Ключи модуля и проверки из /status.
+    #[serde(default)]
+    pub checks: BTreeMap<String, BTreeMap<String, bool>>,
+    #[serde(default)]
+    pub quiet_summary: bool,
     #[serde(default = "default_true")]
     pub quiet_hours: bool,
     #[serde(default)]
     pub sound: bool,
-    /// Режим «не беспокоить» — что отмечено в подменю трея.
+    // Режим «не беспокоить» — что отмечено в подменю трея.
     #[serde(default)]
     pub dnd: DndMode,
-    /// Момент окончания «не беспокоить», epoch ms; `0` — выключено.
+    // Момент окончания «не беспокоить», epoch ms; `0` — выключено.
     #[serde(default)]
     #[cfg_attr(feature = "ts-export", ts(type = "number"))]
     pub dnd_until_ms: u64,
@@ -66,7 +73,11 @@ impl ToastSettings {
 
 impl Default for ToastSettings {
     fn default() -> Self {
-        ToastSettings { enabled: true, err: true, guard: true, warn: false, biz: false, quiet_hours: true, sound: false, dnd: DndMode::Off, dnd_until_ms: 0 }
+        ToastSettings {
+            enabled: true, err: true, guard: true, warn: false, biz: false,
+            selected_checks_only: false, checks: BTreeMap::new(), quiet_summary: false,
+            quiet_hours: true, sound: false, dnd: DndMode::Off, dnd_until_ms: 0,
+        }
     }
 }
 

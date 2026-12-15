@@ -1,6 +1,8 @@
 //! ACL: единственное место, где `raw::*` превращается в `model::*` (§3.5). Неизвестные поля игнорируются,
 //! поле не того типа — лениентный разбор, иначе дефолт + lint. Никаких правил про конкретные проекты.
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 
 use crate::lint::{is_placeholder, Lint};
@@ -230,6 +232,7 @@ pub fn status(raw: &RawStatus) -> Normalized<Status> {
         }
     };
     let mut procs = Vec::new();
+    let mut check_ids = HashSet::new();
     if let Some(list) = arr(raw.procs.as_ref()) {
         for (i, p) in list.iter().enumerate() {
             let Some(o) = obj(Some(p)) else {
@@ -244,7 +247,32 @@ pub fn status(raw: &RawStatus) -> Normalized<Status> {
             let detail = cx.text_or(o.get("detail"), "procs.detail", limits::PROC);
             let state = cx.text_or(o.get("state"), "procs.state", limits::PROC);
             let level = cx.status5(o.get("level"), "procs.level", Status5::Idle, "proc_level_unknown").unwrap_or(Status5::Idle);
-            procs.push(Proc { name, detail, state, level });
+            let id = o.get("id").filter(|v| !v.is_null()).and_then(|v| {
+                let valid = v.as_str().filter(|s| crate::manifest::is_valid_id(s)).map(str::to_ascii_lowercase);
+                match valid {
+                    Some(id) if check_ids.insert(id.clone()) => Some(id),
+                    _ => {
+                        cx.lint("proc_id_invalid", &format!("procs[{i}].id"));
+                        None
+                    }
+                }
+            });
+            let checked_at = o.get("checked_at").filter(|v| !v.is_null()).and_then(|v| {
+                let stamp = v.as_str().filter(|s| s.len() <= 48 && chrono::DateTime::parse_from_rfc3339(s).is_ok());
+                if stamp.is_none() {
+                    cx.lint("proc_checked_at_invalid", &format!("procs[{i}].checked_at"));
+                }
+                stamp.map(str::to_string)
+            });
+            let fresh_for_sec = o.get("fresh_for_sec").filter(|v| !v.is_null()).and_then(|v| {
+                let sec = v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0);
+                if sec.is_none() {
+                    cx.lint("proc_fresh_for_invalid", &format!("procs[{i}].fresh_for_sec"));
+                }
+                sec
+            });
+            let next_step = cx.text(o.get("next_step"), "procs.next_step", limits::PROC).filter(|s| !s.is_empty());
+            procs.push(Proc { name, detail, state, level, id, checked_at, fresh_for_sec, next_step });
         }
     } else if raw.procs.as_ref().map(|v| !v.is_null()).unwrap_or(false) {
         cx.lint("proc_invalid", "procs");

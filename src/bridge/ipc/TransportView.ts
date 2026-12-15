@@ -5,4 +5,4 @@ import type { LintCount } from "./LintCount";
 import type { TransportSections } from "./TransportSections";
 import type { TransportStatus } from "./TransportStatus";
 
-export type TransportView = { kind: string, address: string, state: TransportStatus, caps: Caps, sections: TransportSections, compat: Compat, latency_ms: number | null, last_ok: string | null, last_error: string | null, lints: Array<LintCount>, manifest_error: string | null, restarts: number, acl_fixable: boolean, };
+export type TransportView = { kind: string, address: string, state: TransportStatus, caps: Caps, sections: TransportSections, compat: Compat, latency_ms: number | null, last_ok: string | null, last_status_at?: string, last_error: string | null, lints: Array<LintCount>, manifest_error: string | null, restarts: number, acl_fixable: boolean, };

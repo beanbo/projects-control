@@ -273,3 +273,34 @@
 .settings__body {
   padding: 0 18px 14px;
 }
+.settings__manifest-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.settings__check-rules {
+  display: grid;
+  gap: 8px;
+  padding: 10px 16px;
+}
+.settings__check-rule {
+  display: flex;
+  align-items: start;
+  gap: 8px;
+  color: var(--text-2);
+}
+.settings__check-rule input {
+  accent-color: var(--accent);
+}
+.settings details > summary {
+  cursor: pointer;
+}
+.settings details > summary > span:first-child::before {
+  content: '▸';
+  margin-right: 6px;
+  color: var(--text-3);
+}
+.settings details[open] > summary > span:first-child::before {
+  content: '▾';
+}

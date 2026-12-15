@@ -21,6 +21,13 @@ pub enum Decision {
     Ignore,
 }
 
+#[derive(Clone, Copy)]
+pub enum Source {
+    Event,
+    SelectedCheck,
+    QuietSummary,
+}
+
 /// Состояние бюджета за текущую минуту.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BudgetState {
@@ -29,6 +36,7 @@ pub struct BudgetState {
 }
 
 pub struct PolicyInput<'a> {
+    pub source: Source,
     pub kind: Kind,
     pub level: Level,
     pub key: &'a str,
@@ -55,11 +63,11 @@ pub fn cooldown_window(synthetic: bool, key: &str) -> Duration {
 }
 
 /// Включённость типа по формуле макета (`pushEvent`).
-fn type_enabled(kind: Kind, level: Level, s: &ToastSettings) -> bool {
+pub(super) fn type_enabled(kind: Kind, level: Level, s: &ToastSettings) -> bool {
     (level == Level::Err && s.err) || (kind == Kind::Guard && s.guard) || (level == Level::Warn && s.warn) || (kind == Kind::Biz && s.biz)
 }
 
-fn in_quiet_hours(t: NaiveTime) -> bool {
+pub(super) fn in_quiet_hours(t: NaiveTime) -> bool {
     let h = t.format("%H").to_string().parse::<u32>().unwrap_or(0);
     h >= 23 || h < 8
 }
@@ -75,7 +83,12 @@ pub fn decide(i: PolicyInput) -> Decision {
         return Decision::CenterOnly;
     }
     // 3. включённость
-    if !i.settings.enabled || !type_enabled(i.kind, i.level, i.settings) {
+    let enabled = match i.source {
+        Source::Event => !i.settings.selected_checks_only && type_enabled(i.kind, i.level, i.settings),
+        Source::SelectedCheck => i.settings.selected_checks_only,
+        Source::QuietSummary => i.settings.quiet_hours && i.settings.quiet_summary,
+    };
+    if !i.settings.enabled || !enabled {
         return Decision::CenterOnly;
     }
     // 4. тихие часы
@@ -115,7 +128,7 @@ mod tests {
     }
 
     fn base<'a>(settings: &'a ToastSettings, b: &'a BudgetState) -> PolicyInput<'a> {
-        PolicyInput { kind: Kind::Err, level: Level::Err, key: "pc:link", synthetic: true, seen: false, phase: Phase::Live, settings, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: b }
+        PolicyInput { source: Source::Event, kind: Kind::Err, level: Level::Err, key: "pc:link", synthetic: true, seen: false, phase: Phase::Live, settings, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: b }
     }
 
     #[test]
@@ -179,7 +192,7 @@ mod tests {
                 ..Default::default()
             };
             let b = budget();
-            let i = PolicyInput { kind: Kind::Sys, level: Level::Ok, key: "pc:status", synthetic: true, seen: false, phase: Phase::Live, settings: &s, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: &b };
+            let i = PolicyInput { source: Source::Event, kind: Kind::Sys, level: Level::Ok, key: "pc:status", synthetic: true, seen: false, phase: Phase::Live, settings: &s, now_local: noon(), toasted_at: None, now_ms: 1_000_000, budget: &b };
             assert_ne!(decide(i), Decision::Toast { sound: false }, "mask={mask}");
         }
     }

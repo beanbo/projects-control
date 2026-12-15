@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '@/app/store';
 import type { AgentRow, Settings } from '@/bridge/ipc-types';
-import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, settingsUpdate, toastExample } from '@/bridge/commands';
+import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, pickManifestFile, settingsUpdate, toastExample } from '@/bridge/commands';
 import pkg from '../../../package.json';
 import './SettingsPage.css';
 
@@ -36,10 +36,12 @@ const STATE_COLOR: Record<string, string> = { Ok: 'var(--ok)', Slow: 'var(--susp
 export function SettingsPage() {
   const settings = useStore((s) => s.settings);
   const agents = useStore((s) => s.agents);
+  const modules = useStore((s) => s.modules);
   const showClaude = useStore((s) => Object.values(s.modules).some((m) => m.manifest.features_declared.includes('tickets')));
   const [autostart, setAutostart] = useState(false);
   const [paths, setPaths] = useState('');
   const [pathsDirty, setPathsDirty] = useState(false);
+  const [pathsBusy, setPathsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
@@ -58,17 +60,39 @@ export function SettingsPage() {
   const setToast = (k: keyof Settings['toasts'], v: boolean) => patch({ toasts: { [k]: v } });
   const setPoll = (k: keyof Settings['poll'], v: number) => patch({ poll: { [k]: v } });
 
-  const savePaths = async () => {
+  const changePaths = async (action: () => Promise<string[] | null>) => {
+    setPathsBusy(true);
     try {
-      await settingsUpdate({ manifest_paths: paths.split('\n').map((s) => s.trim()).filter(Boolean) }, rev);
+      const updated = await action();
+      if (updated === null) return;
+      await settingsUpdate({ manifest_paths: updated }, rev);
       setPathsDirty(false);
       setNotice(null);
     } catch (e) {
       const err = e as { code?: string; text?: string };
       setNotice(err?.text ?? 'ошибка');
       if (err?.code === 'stale') setPathsDirty(false); // перечитать из свежих настроек
+    } finally {
+      setPathsBusy(false);
     }
   };
+  const attach = () => changePaths(async () => {
+    const path = await pickManifestFile();
+    if (!path) return null;
+    if (settings.manifest_paths.some((s) => s.toLowerCase() === path.toLowerCase())) {
+      throw { text: 'Этот манифест уже подключён' };
+    }
+    return [...settings.manifest_paths, path];
+  });
+  const detach = (a: AgentRow) => changePaths(async () => {
+    const sources = new Set([a.source]);
+    if (!a.manifest_error) {
+      for (const other of agents) {
+        if (other.duplicate_of === a.module_id.toLowerCase()) sources.add(other.source);
+      }
+    }
+    return settings.manifest_paths.filter((path) => !sources.has(path));
+  });
 
   const t = settings.toasts;
   const p = settings.poll;
@@ -91,15 +115,35 @@ export function SettingsPage() {
               <span className="card__hint">тосты · центр уведомлений</span>
             </div>
             <Toggle on={t.enabled} onChange={(v) => setToast('enabled', v)} label="Показывать уведомления Windows" desc="тосты справа внизу + центр уведомлений Windows" />
+            <Toggle on={t.selected_checks_only} onChange={(v) => setToast('selected_checks_only', v)} label="Только выбранные проверки" />
+            {!t.selected_checks_only && <>
             <Toggle on={t.err} onChange={(v) => setToast('err', v)} label="Сбой и потеря связи" desc="статус err: процесс упал, связи нет, синк сломан" />
             <Toggle on={t.guard} onChange={(v) => setToast('guard', v)} label="Действия сторожа" desc="перезапуск, петля рестартов, «не умер»" />
             <Toggle on={t.warn} onChange={(v) => setToast('warn', v)} label="Предупреждения" desc="статус warn: лог молчит, off-site бэкап падает, сертификат" />
             <Toggle on={t.biz} onChange={(v) => setToast('biz', v)} label="События проектов" desc="новый заказ, заявка, жалоба, тикет" />
+            </>}
+            {t.selected_checks_only && <div className="settings__check-rules">
+              {Object.values(modules).some((m) => m.status?.procs.some((p) => p.id)) ?
+                Object.values(modules).flatMap((m) => (m.status?.procs ?? []).flatMap((p) => {
+                  const id = p.id;
+                  if (!id) return [];
+                  const module = m.id.toLowerCase();
+                  const label = `${m.manifest.name} · ${p.name}`;
+                  return [<label className="settings__check-rule" key={`${m.id}/${id}`}>
+                    <input type="checkbox" checked={t.checks?.[module]?.[id] === true}
+                      onChange={(e) => patch({ toasts: { checks: { [module]: { [id]: e.target.checked } } } })} />
+                    <span>{label}</span>
+                  </label>];
+                })) :
+                <div className="srow__desc">Агенты ещё не передали проверки для выбора</div>}
+            </div>}
             <Toggle on={t.quiet_hours} onChange={(v) => setToast('quiet_hours', v)} label="Тихие часы 23:00–08:00" desc="копятся в центре уведомлений, тосты не показываются" />
+            {t.quiet_hours && <Toggle on={t.quiet_summary} onChange={(v) => setToast('quiet_summary', v)}
+              label="Сводка после тихих часов" desc="Одно уведомление по проблемам, которые ещё актуальны" />}
             <Toggle on={t.sound} onChange={(v) => setToast('sound', v)} label="Звук" desc="системный звук уведомления" />
             <div className="srow srow--foot">
               <span className="srow__desc">
-                Тост — только на новое событие или смену статуса модуля (не при запуске приложения и не повторно за уже показанное). Клик открывает модуль на вкладке «События».
+                Уведомление открывает модуль на вкладке «События».
               </span>
               <button className="btn" onClick={() => toastExample().catch((e) => setNotice((e as { text?: string })?.text ?? 'ошибка'))}>
                 Показать пример
@@ -133,28 +177,30 @@ export function SettingsPage() {
       <div className="card card--rows">
         <div className="card__head">
           <span>Агенты и пути подключения</span>
-          <span className="card__hint">
-            токены в Credential Manager · <button className="linkbtn" onClick={() => manifestsRescan()}>перечитать манифесты</button>
-          </span>
+          <div className="settings__manifest-actions">
+            <button className="linkbtn" onClick={() => manifestsRescan()}>Перечитать манифесты</button>
+            <button className="btn btn--primary" disabled={pathsBusy || pathsDirty} onClick={() => void attach()}>Подключить модуль</button>
+          </div>
         </div>
-        <AgentsTable agents={agents} />
+        <AgentsTable agents={agents} onDetach={(a) => void detach(a)} busy={pathsBusy || pathsDirty} />
       </div>
 
       {showClaude && <ClaudeSettings tickets={(settings.features?.tickets ?? {}) as ClaudeCfg} onSave={(k, v) => patch({ features: { tickets: { [k]: v } } })} />}
 
-      <div className="card card--rows">
-        <div className="card__head">
+      <details className="card card--rows">
+        <summary className="card__head">
           <span>Пути манифестов</span>
           <span className="card__hint">по одному пути в строке</span>
-        </div>
+        </summary>
         <div className="settings__body">
           <textarea className="settings__paths" value={paths} onChange={(e) => { setPaths(e.target.value); setPathsDirty(true); }} rows={Math.max(3, paths.split('\n').length)} spellCheck={false} />
           <div className="settings__paths-actions">
-            <button className="btn btn--primary" disabled={!pathsDirty} onClick={savePaths}>Сохранить</button>
+            <button className="btn btn--primary" disabled={!pathsDirty || pathsBusy}
+              onClick={() => void changePaths(async () => paths.split('\n').map((s) => s.trim()).filter(Boolean))}>Сохранить</button>
             {pathsDirty && <button className="btn" onClick={() => { setPaths(settings.manifest_paths.join('\n')); setPathsDirty(false); }}>Отмена</button>}
           </div>
         </div>
-      </div>
+      </details>
     </section>
   );
 }
@@ -221,7 +267,7 @@ function Picker({ label, desc, value, opts, onChange }: { label: string; desc?: 
   );
 }
 
-function AgentsTable({ agents }: { agents: AgentRow[] }) {
+function AgentsTable({ agents, onDetach, busy }: { agents: AgentRow[]; onDetach: (a: AgentRow) => void; busy: boolean }) {
   return (
     <div className="atable">
       <div className="atable__head">
@@ -232,8 +278,8 @@ function AgentsTable({ agents }: { agents: AgentRow[] }) {
         <span>Контракт</span>
         <span />
       </div>
-      {agents.map((a) => (
-        <AgentRowView key={a.module_id as string} a={a} />
+      {agents.map((a, i) => (
+        <AgentRowView key={`${a.source}/${a.module_id}/${i}`} a={a} busy={busy} onDetach={() => onDetach(a)} />
       ))}
     </div>
   );
@@ -241,7 +287,7 @@ function AgentsTable({ agents }: { agents: AgentRow[] }) {
 
 const STATE_TEXT: Record<string, string> = { Ok: 'отвечает', Slow: 'медленно', Down: 'не отвечает', Unsupported: 'нет агента' };
 
-function AgentRowView({ a }: { a: AgentRow }) {
+function AgentRowView({ a, onDetach, busy }: { a: AgentRow; onDetach: () => void; busy: boolean }) {
   const [token, setToken] = useState('');
   const lintCount = a.contract_lints.reduce((s, l) => s + l.count, 0) + a.manifest_lints.reduce((s, l) => s + l.count, 0);
   const planned = a.kind === 'none' && !a.manifest_error;
@@ -268,7 +314,9 @@ function AgentRowView({ a }: { a: AgentRow }) {
             <button className="linkbtn" onClick={() => { agentTokenSet(a.module_id as string, token).then(() => setToken('')).catch(() => {}); }}>Задать</button>
           </span>
         )}
-        {!planned && <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>}
+        {!planned && !a.manifest_error && <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>}
+        {a.source && <button className="linkbtn" disabled={busy} onClick={onDetach}
+          aria-label={`Убрать из пульта · ${a.name}`} title={a.source}>Убрать из пульта</button>}
       </span>
     </div>
   );

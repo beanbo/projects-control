@@ -1,12 +1,22 @@
 /** Валидация значения переменной по `type` (§4.6). Те же правила, что в `pc_contract::validate`; общий файл кейсов. */
 
+export function enumOptions(vtype: string): string[] | null {
+  const t = vtype.trim();
+  if (!t.startsWith('enum:')) return null;
+  const opts = t.slice(5).split('|').map((s) => s.trim()).filter(Boolean);
+  return opts.length > 0 ? opts : null;
+}
+
 export function validateVar(vtype: string, value: string): string | null {
   const v = value.trim();
   if (v === '') return 'пустое значение';
+  const opts = enumOptions(vtype);
+  if (opts) {
+    return opts.includes(v) ? null : `одно из: ${opts.join(', ')}`;
+  }
   const t = vtype.trim();
   if (t.startsWith('enum:')) {
-    const opts = t.slice(5).split('|').filter(Boolean);
-    return opts.includes(v) ? null : `одно из: ${opts.join(', ')}`;
+    return 'одно из: ';
   }
   switch (t) {
     case 'int':

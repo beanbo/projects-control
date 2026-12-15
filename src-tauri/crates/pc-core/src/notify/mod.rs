@@ -1,8 +1,9 @@
 //! Уведомления (§3.10): политика показа, ключ дедупликации, seen/toasted.
 
 pub mod policy;
+pub(crate) mod checks;
 
-pub use policy::{cooldown_window, decide, BudgetState, Decision, Phase, PolicyInput};
+pub use policy::{cooldown_window, decide, BudgetState, Decision, Phase, PolicyInput, Source};
 
 /// Ключ дедупликации: `dedupe ?? "#" + blake3_16(normalize(text))` (STAB2-3). Один для seen и cooldown.
 pub fn key_of(dedupe: Option<&str>, text: &str) -> String {
