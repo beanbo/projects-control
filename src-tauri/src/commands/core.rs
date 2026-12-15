@@ -19,8 +19,9 @@ pub async fn core_subscribe(state: State<'_, AppState>, channel: Channel<Wire>) 
 }
 
 #[tauri::command]
-pub async fn ui_ready(state: State<'_, AppState>, first_paint_ms: f64) -> Result<(), String> {
+pub async fn ui_ready(app: tauri::AppHandle, state: State<'_, AppState>, first_paint_ms: f64) -> Result<(), String> {
     state.core.handle.clone().ui_ready(first_paint_ms).await;
+    crate::app::flush_pending_nav(&app);
     Ok(())
 }
 

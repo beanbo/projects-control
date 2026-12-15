@@ -5,14 +5,14 @@
 //! показывают одно и то же (§3.6). Пункты действий модулей открывают окно
 //! и тот же диалог подтверждения, что и кнопки модуля.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, IconMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 
 use pc_core::ports::{OsPort, TrayView};
 use pc_core::store::settings::DndMode;
@@ -48,6 +48,8 @@ static VIEW: Mutex<Option<TrayView>> = Mutex::new(None);
 static MENU_VIEW: Mutex<Option<TrayView>> = Mutex::new(None);
 /// «Не беспокоить»: режим и момент окончания (epoch ms). Зеркало `settings.toasts`.
 static DND: Mutex<(DndMode, u64)> = Mutex::new((DndMode::Off, 0));
+/// Час окончания тихих часов (для пункта «До утра»).
+static QUIET_END_HOUR: AtomicU8 = AtomicU8::new(8);
 /// Идёт внеочередной опрос — пункт «Проверить всё сейчас» показывает «Проверяю…».
 static REFRESHING: AtomicBool = AtomicBool::new(false);
 /// Кэш автозапуска: `query` ходит в планировщик через COM, в сборке меню это дорого.
@@ -294,7 +296,8 @@ fn dnd_items(app: &AppHandle) -> tauri::Result<Submenu<tauri::Wry>> {
     let off = CheckMenuItem::with_id(app, "dnd:off", "Выкл", true, !active, None::<&str>)?;
     let h1 = CheckMenuItem::with_id(app, "dnd:1h", row("На 1 час", &format!("до {}", at(1))), true, active && mode == DndMode::H1, None::<&str>)?;
     let h4 = CheckMenuItem::with_id(app, "dnd:4h", row("На 4 часа", &format!("до {}", at(4))), true, active && mode == DndMode::H4, None::<&str>)?;
-    let morning = CheckMenuItem::with_id(app, "dnd:morning", row("До утра", "до 08:00 · тихие часы"), true, active && mode == DndMode::Morning, None::<&str>)?;
+    let end_h = QUIET_END_HOUR.load(Ordering::SeqCst).min(23);
+    let morning = CheckMenuItem::with_id(app, "dnd:morning", row("До утра", &format!("до {end_h:02}:00 · тихие часы")), true, active && mode == DndMode::Morning, None::<&str>)?;
     let label = dnd_until_label().unwrap_or_else(|| "выкл".to_string());
     Submenu::with_id_and_items(app, "dnd", row("Не беспокоить", &label), true, &[&off, &h1, &h4, &morning])
 }
@@ -422,13 +425,26 @@ fn build_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 
 fn show_menu(app: AppHandle) {
     // Из обработчика трея выходим до входа в модальный цикл TrackPopupMenu.
+    // Используем постоянное нативное окно `tray-host`, чтобы меню работало даже при выгруженном WebView2.
     tauri::async_runtime::spawn(async move {
         let handle = app.clone();
         let result = app.run_on_main_thread(move || {
-            if let Some(window) = handle.get_webview_window("main") {
-                if let Err(error) = build_menu(&handle).and_then(|menu| window.popup_menu(&menu)) {
+            let menu = match build_menu(&handle) {
+                Ok(m) => m,
+                Err(error) => {
                     tracing::warn!(%error, "tray.menu_failed");
+                    return;
                 }
+            };
+            let res = if let Some(host) = handle.get_window("tray-host") {
+                host.popup_menu(&menu)
+            } else if let Some(window) = handle.get_webview_window("main") {
+                window.popup_menu(&menu)
+            } else {
+                return;
+            };
+            if let Err(error) = res {
+                tracing::warn!(%error, "tray.menu_failed");
             }
         });
         if let Err(error) = result {
@@ -452,10 +468,11 @@ fn set_dnd(app: &AppHandle, mode: DndMode) {
         DndMode::Off => 0,
         DndMode::H1 => now_ms() + 3_600_000,
         DndMode::H4 => now_ms() + 4 * 3_600_000,
-        // «До утра» — конец тихих часов (08:00), сегодня или завтра.
+        // «До утра» — конец тихих часов, сегодня или завтра.
         DndMode::Morning => {
             let now = chrono::Local::now();
-            let today = now.date_naive().and_hms_opt(8, 0, 0).unwrap_or_default();
+            let end_h = QUIET_END_HOUR.load(Ordering::SeqCst).min(23) as u32;
+            let today = now.date_naive().and_hms_opt(end_h, 0, 0).unwrap_or_default();
             let at = if now.naive_local() < today { today } else { today + chrono::Duration::days(1) };
             at.and_local_timezone(chrono::Local).single().map(|t| t.timestamp_millis().max(0) as u64).unwrap_or(0)
         }
@@ -518,14 +535,8 @@ fn on_menu(app: &AppHandle, id: &str) {
     }
     match id {
         "open" => crate::app::show_main(app),
-        "notif" => {
-            crate::app::show_main(app);
-            let _ = app.emit("pc:navigate", "notifications");
-        }
-        "settings" => {
-            crate::app::show_main(app);
-            let _ = app.emit("pc:navigate", "settings");
-        }
+        "notif" => crate::app::open_route(app, "notifications"),
+        "settings" => crate::app::open_route(app, "settings"),
         "refresh" => {
             REFRESHING.store(true, Ordering::SeqCst);
             if let Some(st) = app.try_state::<AppState>() {
@@ -580,6 +591,9 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             _ => DndMode::Off,
         };
         *DND.lock().unwrap() = (mode, until);
+        if let Some(h) = t.get("quiet_end_hour").and_then(|v| v.as_u64()) {
+            QUIET_END_HOUR.store(h.min(23) as u8, Ordering::SeqCst);
+        }
     }
     std::thread::spawn(move || {
         if let Ok(Some(info)) = crate::os::autostart::query(id) {
@@ -609,6 +623,13 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
         .build(app)?;
     let _ = TRAY.set(tray);
     Ok(())
+}
+
+/// Синхронизировать DND и час окончания тихих часов при изменении настроек из окна.
+pub fn sync_dnd(app: &AppHandle, toasts: &pc_core::store::settings::ToastSettings) {
+    *DND.lock().unwrap() = (toasts.dnd, toasts.dnd_until_ms);
+    QUIET_END_HOUR.store(toasts.quiet_end_hour.min(23), Ordering::SeqCst);
+    refresh_appearance(app);
 }
 
 /// Новый снимок из ядра: иконка, тултип и данные для следующей сборки меню.

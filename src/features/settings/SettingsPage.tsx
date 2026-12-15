@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '@/app/store';
 import type { AgentRow, Settings } from '@/bridge/ipc-types';
 import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, pickManifestFile, settingsUpdate, toastExample } from '@/bridge/commands';
+import { statusColor } from '@/features/modules/model';
 import pkg from '../../../package.json';
 import './SettingsPage.css';
 
@@ -57,8 +58,40 @@ export function SettingsPage() {
   const patch = (p: Record<string, unknown>) => {
     settingsUpdate(p, rev).catch((e: { code?: string; text?: string }) => setNotice(e?.text ?? 'ошибка сохранения'));
   };
-  const setToast = (k: keyof Settings['toasts'], v: boolean) => patch({ toasts: { [k]: v } });
+  const setToast = (k: keyof Settings['toasts'], v: boolean | number) => patch({ toasts: { [k]: v } });
   const setPoll = (k: keyof Settings['poll'], v: number) => patch({ poll: { [k]: v } });
+
+  const modulesWithChecks = Object.values(modules)
+    .filter((m) => !m.manifest.planned && (m.status?.procs ?? []).some((pr) => pr.id))
+    .sort((a, b) => a.manifest.name.localeCompare(b.manifest.name, 'ru'));
+
+  const applyChecksPreset = (mode: 'all' | 'problems' | 'none') => {
+    const next: Record<string, Record<string, boolean>> = {};
+    for (const m of modulesWithChecks) {
+      const modKey = (m.id as string).toLowerCase();
+      next[modKey] = {};
+      for (const pr of m.status?.procs ?? []) {
+        if (!pr.id) continue;
+        next[modKey][pr.id] = mode === 'all'
+          ? true
+          : mode === 'problems'
+            ? (pr.level === 'err' || pr.level === 'degraded' || pr.level === 'suspect')
+            : false;
+      }
+    }
+    patch({ toasts: { checks: next } });
+  };
+
+  const setModuleChecks = (modKey: string, ids: string[], on: boolean) => {
+    const map: Record<string, boolean> = {};
+    for (const id of ids) map[id] = on;
+    patch({ toasts: { checks: { [modKey]: map } } });
+  };
+
+  const hours = Array.from({ length: 24 }, (_, i) => i);
+  const qStart = settings.toasts.quiet_start_hour ?? 23;
+  const qEnd = settings.toasts.quiet_end_hour ?? 8;
+  const fmtHour = (h: number) => `${String(h).padStart(2, '0')}:00`;
 
   const changePaths = async (action: () => Promise<string[] | null>) => {
     setPathsBusy(true);
@@ -123,21 +156,59 @@ export function SettingsPage() {
             <Toggle on={t.biz} onChange={(v) => setToast('biz', v)} label="События проектов" desc="новый заказ, заявка, жалоба, тикет" />
             </>}
             {t.selected_checks_only && <div className="settings__check-rules">
-              {Object.values(modules).some((m) => m.status?.procs.some((p) => p.id)) ?
-                Object.values(modules).flatMap((m) => (m.status?.procs ?? []).flatMap((p) => {
-                  const id = p.id;
-                  if (!id) return [];
-                  const module = m.id.toLowerCase();
-                  const label = `${m.manifest.name} · ${p.name}`;
-                  return [<label className="settings__check-rule" key={`${m.id}/${id}`}>
-                    <input type="checkbox" checked={t.checks?.[module]?.[id] === true}
-                      onChange={(e) => patch({ toasts: { checks: { [module]: { [id]: e.target.checked } } } })} />
-                    <span>{label}</span>
-                  </label>];
-                })) :
-                <div className="srow__desc">Агенты ещё не передали проверки для выбора</div>}
+              {modulesWithChecks.length > 0 ? (
+                <>
+                  <div className="settings__check-presets">
+                    <button type="button" className="btn btn--sm" onClick={() => applyChecksPreset('problems')}>Только проблемные</button>
+                    <button type="button" className="btn btn--sm" onClick={() => applyChecksPreset('all')}>Выбрать все</button>
+                    <button type="button" className="btn btn--sm" onClick={() => applyChecksPreset('none')}>Сбросить</button>
+                  </div>
+                  {modulesWithChecks.map((m) => {
+                    const modKey = (m.id as string).toLowerCase();
+                    const procs = (m.status?.procs ?? []).filter((pr): pr is typeof pr & { id: string } => Boolean(pr.id));
+                    const selCount = procs.filter((pr) => t.checks?.[modKey]?.[pr.id] === true).length;
+                    return (
+                      <details key={m.id as string} className="settings__check-group" open={selCount > 0}>
+                        <summary className="settings__check-group-head">
+                          <span>{m.manifest.name}</span>
+                          <span className="settings__check-group-meta">
+                            {selCount} / {procs.length}
+                          </span>
+                        </summary>
+                        <div className="settings__check-group-body">
+                          <div className="settings__check-group-acts">
+                            <button type="button" className="linkbtn" onClick={() => setModuleChecks(modKey, procs.map((pr) => pr.id), true)}>все</button>
+                            <button type="button" className="linkbtn" onClick={() => setModuleChecks(modKey, procs.map((pr) => pr.id), false)}>снять</button>
+                          </div>
+                          {procs.map((pr) => (
+                            <label className="settings__check-rule" key={`${m.id}/${pr.id}`}>
+                              <input type="checkbox" checked={t.checks?.[modKey]?.[pr.id] === true}
+                                onChange={(e) => patch({ toasts: { checks: { [modKey]: { [pr.id]: e.target.checked } } } })} />
+                              <span className="settings__check-dot" style={{ background: statusColor(pr.level) }} />
+                              <span>{pr.name}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </details>
+                    );
+                  })}
+                </>
+              ) : (
+                <div className="srow__desc">Агенты ещё не передали проверки для выбора</div>
+              )}
             </div>}
-            <Toggle on={t.quiet_hours} onChange={(v) => setToast('quiet_hours', v)} label="Тихие часы 23:00–08:00" desc="копятся в центре уведомлений, тосты не показываются" />
+            <Toggle on={t.quiet_hours} onChange={(v) => setToast('quiet_hours', v)} label={`Тихие часы ${fmtHour(qStart)}–${fmtHour(qEnd)}`} desc="копятся в центре уведомлений, тосты не показываются" />
+            {t.quiet_hours && (
+              <Row label="Расписание тихих часов" desc="начало и окончание по местному времени">
+                <select className="settings__hour" aria-label="Начало тихих часов" value={qStart} onChange={(e) => setToast('quiet_start_hour', Number(e.target.value))}>
+                  {hours.map((h) => <option key={h} value={h}>{fmtHour(h)}</option>)}
+                </select>
+                <span className="srow__fixed">–</span>
+                <select className="settings__hour" aria-label="Конец тихих часов" value={qEnd} onChange={(e) => setToast('quiet_end_hour', Number(e.target.value))}>
+                  {hours.map((h) => <option key={h} value={h}>{fmtHour(h)}</option>)}
+                </select>
+              </Row>
+            )}
             {t.quiet_hours && <Toggle on={t.quiet_summary} onChange={(v) => setToast('quiet_summary', v)}
               label="Сводка после тихих часов" desc="Одно уведомление по проблемам, которые ещё актуальны" />}
             <Toggle on={t.sound} onChange={(v) => setToast('sound', v)} label="Звук" desc="системный звук уведомления" />
@@ -167,6 +238,9 @@ export function SettingsPage() {
             </div>
             <Toggle on={autostart} onChange={(v) => { setAutostart(v); autostartSet(v).catch((e) => { setNotice((e as { text?: string })?.text ?? 'ошибка'); setAutostart(!v); }); }} label="Запуск при входе в Windows" desc="задача планировщика ProjectsControl · триггер «вход в систему»" />
             <Toggle on={settings.general.minimize_to_tray} onChange={(v) => patch({ general: { minimize_to_tray: v } })} label="Сворачивать в трей" desc="закрытие окна не останавливает опрос и уведомления" />
+            {settings.general.minimize_to_tray && (
+              <Toggle on={settings.general.unload_webview_in_tray ?? true} onChange={(v) => patch({ general: { unload_webview_in_tray: v } })} label="Выгружать окно в трее" desc="освобождает ~330 МБ ОЗУ WebView2 через 5 мин простоя и при автозапуске" />
+            )}
             <Row label="Тема · язык" desc="тёмная · русский">
               <span className="srow__fixed">фиксировано</span>
             </Row>

@@ -1,5 +1,6 @@
 import { useStore } from '@/app/store';
-import { notifMarkRead } from '@/bridge/commands';
+import { notifMarkRead, settingsUpdate } from '@/bridge/commands';
+import type { DndMode } from '@/bridge/ipc-types';
 import { fmtTime } from '@/lib/format';
 import { unreadText } from '@/lib/texts';
 import { statusColor } from '@/features/modules/model';
@@ -23,8 +24,24 @@ export function NotificationCenter() {
   const summary = toasts?.selected_checks_only ? 'по выбранным проверкам' : toasts
     ? [toasts.err && 'сбой', toasts.guard && 'сторож', toasts.warn && 'предупреждения', toasts.biz && 'события'].filter(Boolean).join(' · ') || 'выключены'
     : '';
-  // «Не беспокоить» включается из трея; пока активно — тостов нет, события копятся здесь.
+  // «Не беспокоить» можно включать и из трея, и прямо здесь; пока активно — тостов нет, события копятся здесь.
   const dndUntil = toasts && toasts.dnd_until_ms > Date.now() ? toasts.dnd_until_ms : 0;
+  const activeDnd: DndMode = dndUntil ? (toasts?.dnd ?? 'off') : 'off';
+  const setDnd = (mode: DndMode) => {
+    if (!settings) return;
+    const now = Date.now();
+    let until = 0;
+    if (mode === '1h') until = now + 3_600_000;
+    else if (mode === '4h') until = now + 4 * 3_600_000;
+    else if (mode === 'morning') {
+      const endH = toasts?.quiet_end_hour ?? 8;
+      const d = new Date();
+      d.setHours(endH, 0, 0, 0);
+      if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+      until = d.getTime();
+    }
+    void settingsUpdate({ toasts: { dnd: mode, dnd_until_ms: until } }, settings.rev ?? 0).catch(() => {});
+  };
   const foot = !toasts?.enabled ? 'выключены' : dndUntil
     ? `тихо до ${new Date(dndUntil).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`
     : summary;
@@ -47,6 +64,28 @@ export function NotificationCenter() {
             </button>
           </div>
         </div>
+        {settings && (
+          <div className="nc__dnd" role="group" aria-label="Не беспокоить">
+            <span className="nc__dnd-label">Не беспокоить:</span>
+            <div className="chips">
+              {([
+                ['off', 'Выкл'],
+                ['1h', '1 ч'],
+                ['4h', '4 ч'],
+                ['morning', 'До утра'],
+              ] as Array<[DndMode, string]>).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`chip${activeDnd === mode ? ' chip--active' : ''}`}
+                  onClick={() => setDnd(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="nc__list">
           {items.length === 0 && <div className="nc__empty">Непрочитанных нет</div>}
           {items.map((it) => (

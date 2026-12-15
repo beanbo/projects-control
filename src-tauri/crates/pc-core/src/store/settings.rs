@@ -10,6 +10,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_quiet_start() -> u8 {
+    23
+}
+
+fn default_quiet_end() -> u8 {
+    8
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -53,6 +61,10 @@ pub struct ToastSettings {
     pub quiet_summary: bool,
     #[serde(default = "default_true")]
     pub quiet_hours: bool,
+    #[serde(default = "default_quiet_start")]
+    pub quiet_start_hour: u8,
+    #[serde(default = "default_quiet_end")]
+    pub quiet_end_hour: u8,
     #[serde(default)]
     pub sound: bool,
     // Режим «не беспокоить» — что отмечено в подменю трея.
@@ -76,7 +88,7 @@ impl Default for ToastSettings {
         ToastSettings {
             enabled: true, err: true, guard: true, warn: false, biz: false,
             selected_checks_only: false, checks: BTreeMap::new(), quiet_summary: false,
-            quiet_hours: true, sound: false, dnd: DndMode::Off, dnd_until_ms: 0,
+            quiet_hours: true, quiet_start_hour: 23, quiet_end_hour: 8, sound: false, dnd: DndMode::Off, dnd_until_ms: 0,
         }
     }
 }
@@ -117,11 +129,13 @@ impl Default for PollSettings {
 pub struct GeneralSettings {
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
+    #[serde(default = "default_true")]
+    pub unload_webview_in_tray: bool,
 }
 
 impl Default for GeneralSettings {
     fn default() -> Self {
-        GeneralSettings { minimize_to_tray: true }
+        GeneralSettings { minimize_to_tray: true, unload_webview_in_tray: true }
     }
 }
 

@@ -67,9 +67,18 @@ pub(super) fn type_enabled(kind: Kind, level: Level, s: &ToastSettings) -> bool 
     (level == Level::Err && s.err) || (kind == Kind::Guard && s.guard) || (level == Level::Warn && s.warn) || (kind == Kind::Biz && s.biz)
 }
 
-pub(super) fn in_quiet_hours(t: NaiveTime) -> bool {
+pub(super) fn in_quiet_hours(t: NaiveTime, start_hour: u8, end_hour: u8) -> bool {
+    let start = start_hour.min(23) as u32;
+    let end = end_hour.min(23) as u32;
+    if start == end {
+        return false;
+    }
     let h = t.format("%H").to_string().parse::<u32>().unwrap_or(0);
-    h >= 23 || h < 8
+    if start > end {
+        h >= start || h < end
+    } else {
+        h >= start && h < end
+    }
 }
 
 /// Семь проверок по порядку (§3.10 + «не беспокоить»). Бюджет `> 5 тостов/мин` → CenterOnly.
@@ -92,7 +101,7 @@ pub fn decide(i: PolicyInput) -> Decision {
         return Decision::CenterOnly;
     }
     // 4. тихие часы
-    if i.settings.quiet_hours && in_quiet_hours(i.now_local) {
+    if i.settings.quiet_hours && in_quiet_hours(i.now_local, i.settings.quiet_start_hour, i.settings.quiet_end_hour) {
         return Decision::CenterOnly;
     }
     // 5. «не беспокоить» — события копятся в центре, тостов нет (§4 трея)
@@ -210,6 +219,30 @@ mod tests {
         assert_eq!(at(23, 0), Decision::CenterOnly);
         assert_eq!(at(7, 59), Decision::CenterOnly);
         assert_eq!(at(8, 0), Decision::Toast { sound: false });
+    }
+
+    #[test]
+    fn custom_quiet_hours_wrap_and_same_day() {
+        let mut s = factory();
+        s.quiet_start_hour = 22;
+        s.quiet_end_hour = 7;
+        let b = budget();
+        let at = |s: &ToastSettings, h, m| {
+            let mut i = base(s, &b);
+            i.now_local = NaiveTime::from_hms_opt(h, m, 0).unwrap();
+            decide(i)
+        };
+        assert_eq!(at(&s, 21, 59), Decision::Toast { sound: false });
+        assert_eq!(at(&s, 22, 0), Decision::CenterOnly);
+        assert_eq!(at(&s, 6, 59), Decision::CenterOnly);
+        assert_eq!(at(&s, 7, 0), Decision::Toast { sound: false });
+
+        s.quiet_start_hour = 1;
+        s.quiet_end_hour = 6;
+        assert_eq!(at(&s, 0, 59), Decision::Toast { sound: false });
+        assert_eq!(at(&s, 1, 0), Decision::CenterOnly);
+        assert_eq!(at(&s, 5, 59), Decision::CenterOnly);
+        assert_eq!(at(&s, 6, 0), Decision::Toast { sound: false });
     }
 
     #[test]

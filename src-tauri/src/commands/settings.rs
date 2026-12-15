@@ -12,9 +12,11 @@ use crate::profile;
 type R<T> = Result<T, CommandError>;
 
 #[tauri::command]
-pub async fn settings_update(state: State<'_, AppState>, patch: serde_json::Value, base: u64) -> R<Settings> {
+pub async fn settings_update(app: tauri::AppHandle, state: State<'_, AppState>, patch: serde_json::Value, base: u64) -> R<Settings> {
     let s = state.core.handle.clone().settings_update(patch, base).await?;
     crate::app::set_minimize_to_tray(s.general.minimize_to_tray);
+    crate::app::set_unload_webview(s.general.unload_webview_in_tray);
+    crate::os::tray::sync_dnd(&app, &s.toasts);
     // Пробросить настройки фичи тикетов в сервис.
     if let Some(t) = s.features.get("tickets").cloned() {
         if let Ok(ts) = serde_json::from_value(t) {

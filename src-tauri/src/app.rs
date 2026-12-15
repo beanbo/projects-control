@@ -1,10 +1,10 @@
 //! Сборка приложения Tauri: окно с `data_directory` по профилю (D-9), single-instance по `identifier` (D-10),
 //! регистрация AUMID/CLSID/ярлыка своего профиля, COM-активатор тостов, трей, закрытие в трей, завершение сеанса.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 use pc_core::view::UiIntent;
 use pc_core::ModuleId;
@@ -16,7 +16,13 @@ use crate::Args;
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
 static PENDING_ACTIVATION: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PENDING_NAV: Mutex<Option<String>> = Mutex::new(None);
 static MINIMIZE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static UNLOAD_WEBVIEW: AtomicBool = AtomicBool::new(true);
+static HIDE_GEN: AtomicU64 = AtomicU64::new(0);
+
+/// Через сколько секунд простоя в трее выгружать WebView2 (экономия ~330 МБ ОЗУ).
+const WEBVIEW_UNLOAD_DELAY_SECS: u64 = 300;
 
 const ICON_PNG: &[u8] = include_bytes!("../icons/128x128.png");
 
@@ -30,11 +36,43 @@ pub fn show_main(app: &AppHandle) {
 }
 
 /// Только окно, без обращения к ядру: безопасно звать откуда угодно, в том числе из задач ядра.
+/// Если WebView2 был выгружен в трее — пересоздаём его на главном потоке.
 pub fn show_window_only(app: &AppHandle) {
+    HIDE_GEN.fetch_add(1, Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        return;
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Ok(w) = create_main_window(&handle, crate::profile::identity(), true) {
+            let _ = w.show();
+            let _ = w.unminimize();
+            let _ = w.set_focus();
+        }
+    });
+}
+
+/// Открыть окно на конкретном маршруте (из меню трея), даже если WebView2 сейчас выгружен.
+pub fn open_route(app: &AppHandle, route: &str) {
+    if app.get_webview_window("main").is_some() {
+        show_main(app);
+        let _ = app.emit("pc:navigate", route);
+    } else {
+        if let Ok(mut g) = PENDING_NAV.lock() {
+            *g = Some(route.to_string());
+        }
+        show_main(app);
+    }
+}
+
+/// Отправить отложенный переход из трея, когда пересозданный WebView отчитался о готовности.
+pub fn flush_pending_nav(app: &AppHandle) {
+    let route = PENDING_NAV.lock().ok().and_then(|mut g| g.take());
+    if let Some(r) = route {
+        let _ = app.emit("pc:navigate", r);
     }
 }
 
@@ -46,6 +84,14 @@ pub fn app_handle() -> Option<AppHandle> {
 /// Обновить признак «сворачивать в трей» (из настроек).
 pub fn set_minimize_to_tray(v: bool) {
     MINIMIZE_TO_TRAY.store(v, Ordering::SeqCst);
+}
+
+/// Обновить признак выгрузки WebView2 в трее (из настроек).
+pub fn set_unload_webview(v: bool) {
+    UNLOAD_WEBVIEW.store(v, Ordering::SeqCst);
+    if !v {
+        HIDE_GEN.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// Выход из приложения (меню трея, завершение сеанса) → graceful через `RunEvent::ExitRequested`.
@@ -128,6 +174,14 @@ fn read_min_tray(id: &Identity) -> bool {
         .ok()
         .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
         .and_then(|v| v.get("general").and_then(|g| g.get("minimize_to_tray")).and_then(|b| b.as_bool()))
+        .unwrap_or(true)
+}
+
+fn read_unload_webview(id: &Identity) -> bool {
+    std::fs::read_to_string(id.state_dir().join("settings.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|v| v.get("general").and_then(|g| g.get("unload_webview_in_tray")).and_then(|b| b.as_bool()))
         .unwrap_or(true)
 }
 
@@ -219,6 +273,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                 Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
             }
             MINIMIZE_TO_TRAY.store(read_min_tray(id), Ordering::SeqCst);
+            UNLOAD_WEBVIEW.store(read_unload_webview(id), Ordering::SeqCst);
             let start_hidden = autostart && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
 
             let os = std::sync::Arc::new(crate::bridge::OsAdapter);
@@ -228,15 +283,34 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             app.manage(crate::app_state::AppState { core, tickets });
             app.manage(game_mode::GameMode::new(id));
 
-            let win = create_main_window(app.handle(), id, !start_hidden)?;
+            // Лёгкое скрытое нативное окно без WebView2: держит цикл событий живым при выгрузке
+            // главного окна, принимает WM_ENDSESSION и служит родителем контекстного меню трея.
+            let host = tauri::window::WindowBuilder::new(app, "tray-host")
+                .title(id.display_name)
+                .inner_size(1.0, 1.0)
+                .visible(false)
+                .skip_taskbar(true)
+                .decorations(false)
+                .build()?;
+            if let Ok(h) = host.hwnd() {
+                session::install(h.0 as isize);
+            }
+
             let _ = APP.set(app.handle().clone());
             if let Err(e) = tray::setup(app.handle()) {
                 tracing::warn!(err = %e, "tray.error");
             }
-            game_mode::recover_on_start(app.handle());
-            if let Ok(h) = win.hwnd() {
-                session::install(h.0 as isize);
+
+            if start_hidden && UNLOAD_WEBVIEW.load(Ordering::SeqCst) {
+                if let Some(st) = app.try_state::<AppState>() {
+                    st.core.block_on(st.core.handle.set_hidden(true));
+                }
+                tracing::info!("startup.lazy_tray_only");
+            } else {
+                let _ = create_main_window(app.handle(), id, !start_hidden)?;
             }
+
+            game_mode::recover_on_start(app.handle());
             let pending: Vec<String> = PENDING_ACTIVATION.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default();
             for a in pending {
                 on_toast_activated(a);
@@ -247,12 +321,37 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if MINIMIZE_TO_TRAY.load(Ordering::SeqCst) {
                     api.prevent_close();
                     let _ = window.hide();
                     if let Some(st) = window.app_handle().try_state::<AppState>() {
                         st.core.block_on(st.core.handle.set_hidden(true));
+                    }
+                    if UNLOAD_WEBVIEW.load(Ordering::SeqCst) {
+                        let gen = HIDE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+                        let handle = window.app_handle().clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(WEBVIEW_UNLOAD_DELAY_SECS));
+                            if HIDE_GEN.load(Ordering::SeqCst) != gen || !UNLOAD_WEBVIEW.load(Ordering::SeqCst) {
+                                return;
+                            }
+                            let h = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                if HIDE_GEN.load(Ordering::SeqCst) != gen {
+                                    return;
+                                }
+                                if let Some(w) = h.get_webview_window("main") {
+                                    if !w.is_visible().unwrap_or(true) {
+                                        let _ = w.destroy();
+                                        tracing::info!("window.unloaded_in_tray");
+                                    }
+                                }
+                            });
+                        });
                     }
                 } else {
                     quit(window.app_handle());

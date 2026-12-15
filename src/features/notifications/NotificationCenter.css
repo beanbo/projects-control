@@ -53,6 +53,19 @@
 .nc__close:hover {
   background: var(--bg-hover);
 }
+.nc__dnd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.nc__dnd-label {
+  color: var(--text-4);
+  white-space: nowrap;
+}
 .nc__list {
   flex: 1;
   overflow: auto;

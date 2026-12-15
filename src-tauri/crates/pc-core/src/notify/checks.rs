@@ -85,7 +85,7 @@ pub(crate) fn collect(
         views.iter().any(|m| m.id.as_str() == module && !m.manifest.planned)
             && (check.is_empty() || selected(settings, module, check))
     });
-    let quiet = settings.quiet_hours && in_quiet_hours(now.time());
+    let quiet = settings.quiet_hours && in_quiet_hours(now.time(), settings.quiet_start_hour, settings.quiet_end_hour);
     let mut active = Vec::new();
     for m in views.iter().filter(|m| !m.manifest.planned) {
         let Some(s) = &m.status else { continue };
@@ -144,7 +144,7 @@ pub(crate) fn collect(
     let mut toasts = Vec::new();
     let today = now.format("%Y-%m-%d").to_string();
     let pending: Vec<_> = active.iter().filter(|p| state.states.get(&p.key) == Some(&Delivery::Quiet)).collect();
-    let morning = NaiveTime::from_hms_opt(8, 0, 0).unwrap();
+    let morning = NaiveTime::from_hms_opt(settings.quiet_end_hour.min(23) as u32, 0, 0).unwrap();
     let current = |p: &&Problem<'_>| p.observed.is_some_and(|t| {
         // После сна ждём хотя бы один ответ агента после открытия окна уведомлений.
         let local = t.with_timezone(now.offset());
