@@ -147,9 +147,10 @@ $section
 
   # Тег и push.
   $headSha = (git rev-parse HEAD).Trim()
-  $tagSha = (git rev-list -n 1 $tag 2>$null)
-  if ($tagSha) {
-    if ($tagSha.Trim() -ne $headSha) {
+  $hasTag = ((git tag -l $tag) -join '').Trim()
+  if ($hasTag) {
+    $tagSha = (git rev-list -n 1 $tag).Trim()
+    if ($tagSha -ne $headSha) {
       Write-Host "==> Обновление локального тега $tag на HEAD ($headSha)..." -ForegroundColor Yellow
       git tag -f -a $tag -m "Projects control $tag"
     }
