@@ -186,7 +186,7 @@ fn os_adapter_never_blocks_on_core() {
     for bad in ["block_on", "show_main("] {
         assert!(!adapter.contains(bad), "OsAdapter не должен звать `{bad}`: он работает из задач ядра");
     }
-    let app = std::fs::read_to_string(src.join("app.rs")).unwrap();
+    let app = std::fs::read_to_string(src.join("app.rs")).unwrap().replace("\r\n", "\n");
     let f = app.find("pub fn show_window_only").expect("show_window_only");
     let end = app[f..].find("\n}\n").expect("конец show_window_only");
     assert!(!app[f..f + end].contains("block_on"), "show_window_only не должен ждать ядро");
