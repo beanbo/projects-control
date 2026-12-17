@@ -206,8 +206,7 @@ mod tests {
         assert!(!earlier.lines.is_empty());
     }
 
-    #[test]
-    fn sparse_1_5gb_reads_tail_fast() {
+    fn large_log_fixture() -> (tempfile::TempDir, std::path::PathBuf, u64) {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("syslog.log");
         let mut f = std::fs::File::create(&p).unwrap();
@@ -216,13 +215,39 @@ mod tests {
         f.seek(SeekFrom::End(-40)).unwrap();
         f.write_all(b"\n2026-09-05 ERROR tail marker line\n").unwrap();
         drop(f);
-        let start = Instant::now();
+        (dir, p, size)
+    }
+
+    #[test]
+    fn large_log_reads_only_the_requested_tail() {
+        let (_dir, p, size) = large_log_fixture();
         let t = tail(&p, 65536);
-        let elapsed = start.elapsed();
         assert_eq!(t.size, size);
         assert!(t.bytes_read <= 65536, "прочитано {} байт", t.bytes_read);
-        assert!(elapsed.as_millis() < 50, "заняло {} мс", elapsed.as_millis());
         assert!(t.lines.iter().any(|l| l.text.contains("tail marker")));
+    }
+
+    // From src-tauri: cargo test -p pc-tail --release benchmark_large_log_tail -- --ignored --nocapture
+    #[test]
+    #[ignore = "manual performance benchmark; wall time depends on the machine"]
+    fn benchmark_large_log_tail() {
+        let (_dir, p, _size) = large_log_fixture();
+        let start = Instant::now();
+        std::hint::black_box(tail(&p, 65536));
+        let first = start.elapsed();
+        let mut repeated = [std::time::Duration::ZERO; 11];
+        for sample in &mut repeated {
+            let start = Instant::now();
+            std::hint::black_box(tail(&p, 65536));
+            *sample = start.elapsed();
+        }
+        repeated.sort_unstable();
+        println!(
+            "64 KiB tail of a 1.5 GB log: first read {:.3} ms; median of {} repeats {:.3} ms",
+            first.as_secs_f64() * 1000.0,
+            repeated.len(),
+            repeated[repeated.len() / 2].as_secs_f64() * 1000.0,
+        );
     }
 
     #[test]
