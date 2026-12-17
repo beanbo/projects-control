@@ -25,7 +25,7 @@ use crate::store::seen::{SeenStore, SharedSeen};
 use crate::store::settings::Settings;
 use crate::store::{RepoConfig, RepoNotice, Repository, StoreThread};
 use crate::view::{
-    AgentRow, AttnView, Caps, Compat, CoreMessageBody, ModuleView, Notice, NoticeLevel, SectionMask, TransportSections,
+    AgentRow, AttnView, Caps, Compat, CoreMessageBody, MaintenanceView, ModuleView, Notice, NoticeLevel, SectionMask, TransportSections,
     TransportStatus, TransportView,
 };
 use crate::view_store::ViewStore;
@@ -40,6 +40,7 @@ struct ActorEntry {
     panics: u32,
     first_panic: Option<Instant>,
     stalled: bool,
+    has_token: bool,
 }
 
 pub struct Core {
@@ -71,6 +72,8 @@ pub struct Core {
     check_budget: crate::notify::BudgetState,
     maintenance: bool,
     maintenance_until: Option<Instant>,
+    maintenance_until_ms: Option<u64>,
+    active_view: Option<(ModuleId, String, Option<String>)>,
 }
 
 fn mono_ms() -> u64 {
@@ -123,6 +126,8 @@ impl Core {
             check_budget: Default::default(),
             maintenance: false,
             maintenance_until: None,
+            maintenance_until_ms: None,
+            active_view: None,
         }
     }
 
@@ -166,10 +171,68 @@ impl Core {
         }
     }
 
-    fn set_hidden(&mut self, h: bool) {
-        if self.hidden != h {
-            self.hidden = h;
-            self.outbox.send(CoreMessageBody::VisibilityChanged { hidden: h });
+    async fn set_hidden(&mut self, h: bool) {
+        if self.hidden == h {
+            return;
+        }
+        self.hidden = h;
+        self.outbox.send(CoreMessageBody::VisibilityChanged { hidden: h });
+        // При скрытии в трей останавливаем фоновый опрос лога и фич; при возврате окна восстанавливаем.
+        if let Some((id, tab, log_file)) = self.active_view.clone() {
+            if let Some(e) = self.actors.get(&id) {
+                let msg = if h {
+                    ActorMsg::ViewChanged { page_open: false, tab: String::new(), log_file: None }
+                } else {
+                    ActorMsg::ViewChanged { page_open: true, tab: tab.clone(), log_file }
+                };
+                let _ = e.tx.send(msg).await;
+            }
+            for hook in &self.hooks {
+                hook.on_view_changed(&id, &tab, !h);
+            }
+        }
+    }
+
+    async fn apply_view_changed(&mut self, module_id: Option<ModuleId>, tab: Option<String>, log_file: Option<String>) {
+        let next_tab = tab.unwrap_or_default();
+        if let Some((prev_id, prev_tab, _)) = self.active_view.clone() {
+            let switching_module = module_id.as_ref() != Some(&prev_id);
+            let switching_tab = !switching_module && prev_tab != next_tab;
+            if switching_module {
+                if let Some(e) = self.actors.get(&prev_id) {
+                    let _ = e.tx.send(ActorMsg::ViewChanged { page_open: false, tab: String::new(), log_file: None }).await;
+                }
+                for h in &self.hooks {
+                    h.on_view_changed(&prev_id, &prev_tab, false);
+                }
+            } else if switching_tab {
+                for h in &self.hooks {
+                    h.on_view_changed(&prev_id, &prev_tab, false);
+                }
+            }
+        }
+        if let Some(id) = module_id {
+            self.active_view = Some((id.clone(), next_tab.clone(), log_file.clone()));
+            if !self.hidden {
+                if let Some(e) = self.actors.get(&id) {
+                    let _ = e.tx.send(ActorMsg::ViewChanged { page_open: true, tab: next_tab.clone(), log_file }).await;
+                }
+                for h in &self.hooks {
+                    h.on_view_changed(&id, &next_tab, true);
+                }
+            }
+        } else {
+            self.active_view = None;
+        }
+    }
+
+    fn maintenance_view(&self) -> MaintenanceView {
+        if self.maintenance {
+            MaintenanceView { active: true, until_ms: None }
+        } else if self.maintenance_until.is_some_and(|u| Instant::now() < u) {
+            MaintenanceView { active: false, until_ms: self.maintenance_until_ms }
+        } else {
+            MaintenanceView::default()
         }
     }
 
@@ -182,21 +245,16 @@ impl Core {
             }
             CoreIn::UiReady { first_paint_ms } => tracing::info!(first_paint_ms, "ui.ready"),
             CoreIn::ViewChanged { module_id, tab, log_file } => {
-                if let Some(id) = module_id {
-                    let tab_s = tab.clone().unwrap_or_default();
-                    if let Some(e) = self.actors.get(&id) {
-                        let _ = e.tx.send(ActorMsg::ViewChanged { page_open: true, tab: tab_s.clone(), log_file }).await;
-                    }
-                    for h in &self.hooks {
-                        h.on_view_changed(&id, &tab_s, true);
-                    }
-                }
+                self.apply_view_changed(module_id, tab, log_file).await;
             }
             CoreIn::RunAction { module_id, action_id, confirmed, reply } => {
                 self.forward(&module_id, reply, |r| ActorMsg::RunAction { action_id, confirmed, link_edits: false, reply: r }).await;
             }
             CoreIn::ApplyRestart { module_id, confirmed, reply } => {
                 self.forward(&module_id, reply, |r| ActorMsg::ApplyRestart { confirmed, reply: r }).await;
+            }
+            CoreIn::ApplyReload { module_id, confirmed, reply } => {
+                self.forward(&module_id, reply, |r| ActorMsg::ApplyReload { confirmed, reply: r }).await;
             }
             CoreIn::PutVar { module_id, name, value, reply } => {
                 self.forward(&module_id, reply, |r| ActorMsg::PutVar { name, value, reply: r }).await;
@@ -210,6 +268,10 @@ impl Core {
             CoreIn::LogTail { module_id, file, before, reply } => {
                 self.forward(&module_id, reply, |r| ActorMsg::LogTail { file, before, reply: r }).await;
             }
+            CoreIn::LogPath { module_id, file, reply } => {
+                let r = self.resolve_local_log_path(&module_id, &file);
+                let _ = reply.send(r);
+            }
             CoreIn::EditsDiscard { module_id, reply } => {
                 self.forward(&module_id, reply, |r| ActorMsg::DiscardEdits { reply: r }).await;
             }
@@ -221,6 +283,10 @@ impl Core {
                 let r = self.agent_token_set(&module_id, &token).await;
                 let _ = reply.send(r);
             }
+            CoreIn::AgentTokenDelete { module_id, reply } => {
+                let r = self.agent_token_delete(&module_id).await;
+                let _ = reply.send(r);
+            }
             CoreIn::ToastActivated { intent } => {
                 self.intent_token += 1;
                 let token = self.intent_token;
@@ -230,7 +296,7 @@ impl Core {
                 // Окно показывает ОС-адаптер, а признак видимости ядро ставит само: адаптер не может
                 // синхронно обратиться к ядру, мы внутри его задачи.
                 self.os.show_window();
-                self.set_hidden(false);
+                self.set_hidden(false).await;
                 self.outbox.send(CoreMessageBody::UiIntent { pending });
             }
             CoreIn::UiIntentAck { token } => {
@@ -264,15 +330,21 @@ impl Core {
                 }
                 let _ = reply.send(());
             }
-            CoreIn::SetHidden(h) => self.set_hidden(h),
+            CoreIn::SetHidden(h) => self.set_hidden(h).await,
             CoreIn::SetMaintenance { active, grace_sec } => {
                 self.maintenance = active;
-                self.maintenance_until = if active {
-                    None
+                if active {
+                    self.maintenance_until = None;
+                    self.maintenance_until_ms = None;
+                } else if grace_sec > 0 {
+                    self.maintenance_until = Some(Instant::now() + Duration::from_secs(grace_sec));
+                    self.maintenance_until_ms = Some(wall_ms().saturating_add(grace_sec.saturating_mul(1000)));
                 } else {
-                    Some(Instant::now() + Duration::from_secs(grace_sec))
-                };
+                    self.maintenance_until = None;
+                    self.maintenance_until_ms = None;
+                }
                 tracing::info!(active, grace_sec, "core.maintenance");
+                self.outbox.send(CoreMessageBody::MaintenanceChanged { maintenance: self.maintenance_view() });
                 for e in self.actors.values() {
                     let _ = e.tx.send(ActorMsg::SetMaintenance { active, grace_sec }).await;
                 }
@@ -326,6 +398,7 @@ impl Core {
         let poll = self.settings.with(|s| s.poll);
         let toasts = self.settings.with(|s| s.toasts.clone());
         let token = self.read_token(&loaded);
+        let has_token = token.is_some();
         let cfg = manifests::to_config(&loaded, &poll, toasts, token);
         let cancel = CancellationToken::new();
         let last_tick = Arc::new(AtomicU64::new(mono_ms()));
@@ -341,7 +414,7 @@ impl Core {
         self.task_ids.insert(ah.id(), loaded.id.clone());
         self.actors.insert(
             loaded.id.clone(),
-            ActorEntry { tx, cancel, loaded, last_tick, panics: restarts, first_panic: None, stalled: false },
+            ActorEntry { tx, cancel, loaded, last_tick, panics: restarts, first_panic: None, stalled: false, has_token },
         );
     }
 
@@ -461,6 +534,14 @@ impl Core {
     }
 
     async fn stop_actor(&mut self, id: &ModuleId) {
+        if let Some((active_id, active_tab, _)) = self.active_view.clone() {
+            if &active_id == id {
+                self.active_view = None;
+                for h in &self.hooks {
+                    h.on_view_changed(&active_id, &active_tab, false);
+                }
+            }
+        }
         if let Some(entry) = self.actors.remove(id) {
             entry.cancel.cancel();
             let _ = entry.tx.send(ActorMsg::Shutdown).await;
@@ -539,7 +620,16 @@ impl Core {
                 }
             }
         }
-        let in_grace = self.maintenance_until.is_some_and(|u| Instant::now() < u);
+        let in_grace = match self.maintenance_until {
+            Some(u) if Instant::now() < u => true,
+            Some(_) => {
+                self.maintenance_until = None;
+                self.maintenance_until_ms = None;
+                self.outbox.send(CoreMessageBody::MaintenanceChanged { maintenance: self.maintenance_view() });
+                false
+            }
+            None => false,
+        };
         if !resumed && !in_grace {
             self.notify_checks();
         }
@@ -604,15 +694,49 @@ impl Core {
         Ok(out)
     }
 
+    fn resolve_local_log_path(&self, id: &ModuleId, file: &str) -> crate::err::CmdResult<std::path::PathBuf> {
+        let Some(entry) = self.actors.get(id) else {
+            return Err(crate::err::CoreError::not_found("модуль не найден"));
+        };
+        let Some(spec) = entry.loaded.manifest.logs.iter().find(|l| l.name == file) else {
+            return Err(crate::err::CoreError::not_found("файл лога не объявлен в манифесте"));
+        };
+        if spec.path.is_empty() || spec.path.starts_with("docker:") || spec.path.starts_with("ssh:") {
+            return Err(crate::err::CoreError::unsupported("лог читается через агента, локального файла нет"));
+        }
+        Ok(std::path::PathBuf::from(&spec.path))
+    }
+
     async fn agent_token_set(&mut self, id: &ModuleId, token: &str) -> crate::err::CmdResult<()> {
         crate::secrets::set_token(id.as_str(), token).map_err(|e| if e == "invalid" { crate::err::CoreError::invalid("пустой токен") } else { crate::err::CoreError::os(e) })?;
         // Реконфигурировать актор с новым токеном (пересборка транспорта).
-        if let Some(entry) = self.actors.get(id) {
+        if let Some(entry) = self.actors.get_mut(id) {
             let poll = self.settings.with(|s| s.poll);
             let toasts = self.settings.with(|s| s.toasts.clone());
             let token = crate::secrets::get_token(id.as_str()).ok();
+            entry.has_token = token.is_some();
             let cfg = manifests::to_config(&entry.loaded, &poll, toasts, token);
             let _ = entry.tx.send(ActorMsg::Reconfigure(cfg)).await;
+        }
+        if self.outbox.has_sink() {
+            let agents = self.agents();
+            self.outbox.send(CoreMessageBody::AgentsChanged { agents });
+        }
+        Ok(())
+    }
+
+    async fn agent_token_delete(&mut self, id: &ModuleId) -> crate::err::CmdResult<()> {
+        crate::secrets::delete_token(id.as_str()).map_err(crate::err::CoreError::os)?;
+        if let Some(entry) = self.actors.get_mut(id) {
+            let poll = self.settings.with(|s| s.poll);
+            let toasts = self.settings.with(|s| s.toasts.clone());
+            entry.has_token = false;
+            let cfg = manifests::to_config(&entry.loaded, &poll, toasts, None);
+            let _ = entry.tx.send(ActorMsg::Reconfigure(cfg)).await;
+        }
+        if self.outbox.has_sink() {
+            let agents = self.agents();
+            self.outbox.send(CoreMessageBody::AgentsChanged { agents });
         }
         Ok(())
     }
@@ -620,10 +744,17 @@ impl Core {
     fn reconfigure_all(&mut self) {
         let poll = self.settings.with(|s| s.poll);
         let toasts = self.settings.with(|s| s.toasts.clone());
-        for entry in self.actors.values() {
-            let token = self.read_token(&entry.loaded);
-            let cfg = manifests::to_config(&entry.loaded, &poll, toasts.clone(), token);
-            let _ = entry.tx.try_send(ActorMsg::Reconfigure(cfg));
+        let tokens: Vec<(ModuleId, Option<secrecy::SecretString>)> = self
+            .actors
+            .iter()
+            .map(|(id, entry)| (id.clone(), self.read_token(&entry.loaded)))
+            .collect();
+        for (id, token) in tokens {
+            if let Some(entry) = self.actors.get_mut(&id) {
+                entry.has_token = token.is_some();
+                let cfg = manifests::to_config(&entry.loaded, &poll, toasts.clone(), token);
+                let _ = entry.tx.try_send(ActorMsg::Reconfigure(cfg));
+            }
         }
     }
 
@@ -632,12 +763,19 @@ impl Core {
             .actors
             .values()
             .map(|e| {
-                let state = self.store.slot(&e.loaded.id).map(|s| s.view.lock().unwrap().transport.state).unwrap_or(TransportStatus::Ok);
-                manifests::agent_row_loaded(&e.loaded, state)
+                let (state, lints, compat) = self
+                    .store
+                    .slot(&e.loaded.id)
+                    .map(|s| {
+                        let v = s.view.lock().unwrap();
+                        (v.transport.state, v.transport.lints.clone(), v.transport.compat.clone())
+                    })
+                    .unwrap_or((TransportStatus::Ok, Vec::new(), Compat::Same));
+                manifests::agent_row_loaded(&e.loaded, state, lints, compat, e.has_token)
             })
             .collect();
         for l in self.stopped.values() {
-            out.push(manifests::agent_row_loaded(l, TransportStatus::Down));
+            out.push(manifests::agent_row_loaded(l, TransportStatus::Down, Vec::new(), Compat::Same, false));
         }
         self.seen.repo().with(|s| {
             out.extend(self.failed.iter().map(|f| manifests::agent_row_failed(f, s.manifest_ids.get(&f.source))));
@@ -652,7 +790,8 @@ impl Core {
         let notices = self.notices.clone();
         // Неистёкший неподтверждённый интент переживает перезагрузку WebView (§3.6).
         let pending = self.pending_intent.clone().filter(|p| chrono::DateTime::parse_from_rfc3339(&p.expires_at).map(|e| e > chrono::Utc::now()).unwrap_or(false));
-        self.outbox.snapshot(&self.store, settings, notices, self.hidden, pending, agents);
+        let maintenance = self.maintenance_view();
+        self.outbox.snapshot(&self.store, settings, notices, self.hidden, pending, agents, maintenance);
     }
 
     fn push_notice(&mut self, key: &str, level: NoticeLevel, text: &str) {

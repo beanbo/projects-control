@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ModuleView, Status5 } from '@/bridge/ipc-types';
-import { computeOrder, reorder } from './order';
+import { computeOrder, reconcileHoverOrder, reorder } from './order';
 import snapshot from '../../../tests/fixtures/snapshot.json';
 import acceptanceOrder from '../../../tests/fixtures/acceptance-order.json';
 import sortingCases from '../../../tests/fixtures/sorting-cases.json';
@@ -64,5 +64,17 @@ describe('order.ts', () => {
     ]);
     // Сначала подключённые по обычному правилу, планы — после них, между собой по имени.
     expect(computeOrder(modules)).toEqual(['err1', 'ok1', 'p1', 'p2']);
+  });
+
+  it('reconcileHoverOrder: при наведении плитки не прыгают, удаления и добавления отражаются', () => {
+    const initial = ['a', 'b', 'c'];
+    // Пока курсор на сетке, смена порядка в latest не двигает существующие плитки.
+    const hovered = reconcileHoverOrder(initial, ['c', 'a', 'b'], true);
+    expect(hovered).toBe(initial);
+    // Удалённый 'b' пропадает, новый 'd' дописывается в хвост.
+    expect(reconcileHoverOrder(initial, ['c', 'd', 'a'], true)).toEqual(['a', 'c', 'd']);
+    // При уходе курсора порядок сразу выравнивается с latest.
+    const latest = ['c', 'd', 'a'];
+    expect(reconcileHoverOrder(initial, latest, false)).toBe(latest);
   });
 });

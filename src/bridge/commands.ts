@@ -26,6 +26,8 @@ export const manifestsRescan = () => call('manifests_rescan');
 
 export const moduleRefresh = (moduleId: string, section?: string) => call('module_refresh', { moduleId, section: section ?? null });
 
+export const refreshAll = () => call('refresh_all');
+
 export const notifMarkRead = (moduleIds: string[] | null) => call('notif_mark_read', { moduleIds });
 
 export const uiIntentAck = (token: number) => call('ui_intent_ack', { token });
@@ -86,13 +88,17 @@ export const settingsUpdate = (patch: Record<string, unknown>, base: number) => 
 
 export const agentTokenSet = (moduleId: string, token: string) => callR<void>('agent_token_set', { moduleId, token });
 
+export const agentTokenDelete = (moduleId: string) => callR<void>('agent_token_delete', { moduleId });
+
+export const openLogsDir = () => callR<void>('open_logs_dir');
+
+export const diagnosticsSummary = () => callR<string>('diagnostics_summary');
+
 export const autostartQuery = () => callR<boolean>('autostart_query');
 
 export const autostartSet = (enabled: boolean) => callR<void>('autostart_set', { enabled });
 
 export const toastExample = () => callR<void>('toast_example');
-
-export const agentDirFixAcl = (moduleId: string) => callR<void>('agent_dir_fix_acl', { moduleId });
 
 export const pickManifestFile = () => callR<string | null>('plugin:dialog|open', {
   options: { title: 'Подключить модуль', multiple: false, directory: false,
@@ -104,7 +110,7 @@ export interface Preset { id: string; label: string; result: string; text: strin
 export interface Prompts { prompts: Preset[]; skills: string[] }
 
 export interface TicketRow { id: string; summary: string; category: string; status: string; local: string; handler: string; updated: string }
-export interface TicketLink { kind: string; label: string; rel: string | null }
+export interface TicketLink { kind: string; label: string; rel: string | null; attachment_index?: number | null }
 export interface TicketFull {
   ticket: { id: string; summary: string; status: string; handler: string; reporter: string; category: string; priority: string; severity: string; submitted: string; updated: string; description: string; bugnotes: string[]; attachments: string[]; source_host: string | null };
   local: { state: string; branch: string; runs: Array<{ ts: string; mode: string; label: string; note: string; matched_process: string | null; state: string | null }> };
@@ -122,6 +128,7 @@ export const ticketsHandoffGui = (moduleId: string, id: string, label: string, p
 export const ticketsRunCli = (moduleId: string, id: string, label: string, preset: string | null, free: string, fullAccess: boolean) => callR<{ id: string; state: string }>('tickets_run_cli', { moduleId, id, label, preset, free, fullAccess });
 export const ticketsCancelCli = (moduleId: string, id: string) => callR<void>('tickets_cancel_cli', { moduleId, id });
 export const ticketsOpenPath = (moduleId: string, rel: string) => callR<void>('tickets_open_path', { moduleId, rel });
+export const ticketsOpenAttachment = (moduleId: string, id: string, index: number) => callR<void>('tickets_open_attachment', { moduleId, id, index });
 
 /** Выбор файла через плагин dialog (без JS-обёртки: вызов команды плагина напрямую). */
 export async function pickHtmlFile(): Promise<string | null> {
@@ -134,9 +141,13 @@ export async function pickHtmlFile(): Promise<string | null> {
 
 export const logTail = (moduleId: string, file: string, before?: number) => callR<LogTailView>('log_tail', { moduleId, file, before: before ?? null });
 
+export const logOpenInExplorer = (moduleId: string, file: string) => callR<void>('log_open_in_explorer', { moduleId, file });
+
 export const actionRun = (moduleId: string, actionId: string, confirmed: boolean) => callR<JobRef>('action_run', { moduleId, actionId, confirmed });
 
 export const editsApplyRestart = (moduleId: string, confirmed: boolean) => callR<JobRef>('edits_apply_restart', { moduleId, confirmed });
+
+export const editsApplyReload = (moduleId: string, confirmed: boolean) => callR<JobRef>('edits_apply_reload', { moduleId, confirmed });
 
 export const varPut = (moduleId: string, name: string, value: string) => callR<PutOutcome>('var_put', { moduleId, name, value });
 

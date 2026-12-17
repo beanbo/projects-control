@@ -301,10 +301,7 @@ fn load_state(dir: &Path) -> PersistedState {
 fn save_state(dir: &Path, st: &PersistedState) {
     let _ = std::fs::create_dir_all(dir);
     if let Ok(bytes) = serde_json::to_vec_pretty(st) {
-        let tmp = dir.join("update-state.json.tmp");
-        if std::fs::write(&tmp, &bytes).is_ok() {
-            let _ = std::fs::rename(&tmp, state_path(dir));
-        }
+        let _ = pc_core::store::repo::write_atomic(&state_path(dir), &bytes);
     }
 }
 
@@ -586,7 +583,12 @@ fn run_download_and_install(app: &AppHandle, state_dir: &Path, found: &FoundRele
         emit_state(app, &view);
     }
 
-    if let Err(err) = spawn_apply_helper(state_dir, &setup_path) {
+    let start_hidden = app
+        .get_webview_window("main")
+        .map(|w| !w.is_visible().unwrap_or(false))
+        .unwrap_or(true);
+
+    if let Err(err) = spawn_apply_helper(state_dir, &setup_path, start_hidden) {
         tracing::error!(err = %err, "update.helper_failed");
         if let Some(u) = app.try_state::<Updater>() {
             let view = {
@@ -604,7 +606,7 @@ fn run_download_and_install(app: &AppHandle, state_dir: &Path, found: &FoundRele
     crate::app::quit(app);
 }
 
-fn spawn_apply_helper(state_dir: &Path, setup_path: &Path) -> Result<(), String> {
+fn spawn_apply_helper(state_dir: &Path, setup_path: &Path, start_hidden: bool) -> Result<(), String> {
     let update_dir = state_dir.join("update");
     std::fs::create_dir_all(&update_dir).map_err(|e| format!("не удалось создать каталог update: {e}"))?;
     let script_path = update_dir.join("apply-update.ps1");
@@ -622,16 +624,24 @@ fn spawn_apply_helper(state_dir: &Path, setup_path: &Path) -> Result<(), String>
   [string]$SetupPath,
   [string]$InstallDir,
   [string]$InstallExe,
-  [string]$ErrFile
+  [string]$ErrFile,
+  [int]$StartHidden = 0
 )
 $ErrorActionPreference = 'Continue'
+$BackupExe = "$InstallExe.bak-prev"
 try {
   $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue
   if ($p) { $p.WaitForExit(20000) | Out-Null }
   Start-Sleep -Milliseconds 600
+  if (Test-Path -LiteralPath $InstallExe) {
+    Copy-Item -LiteralPath $InstallExe -Destination $BackupExe -Force -ErrorAction SilentlyContinue
+  }
   $proc = Start-Process -FilePath $SetupPath -ArgumentList '/S' -Wait -PassThru
   if (-not $proc -or $proc.ExitCode -ne 0) {
     $code = if ($proc) { $proc.ExitCode } else { -1 }
+    if ((-not (Test-Path -LiteralPath $InstallExe)) -and (Test-Path -LiteralPath $BackupExe)) {
+      Copy-Item -LiteralPath $BackupExe -Destination $InstallExe -Force -ErrorAction SilentlyContinue
+    }
     [System.IO.File]::WriteAllText($ErrFile, "Установщик завершился с кодом $code", [System.Text.UTF8Encoding]::new($false))
   } else {
     Remove-Item -LiteralPath $ErrFile -Force -ErrorAction SilentlyContinue
@@ -640,10 +650,17 @@ try {
     Remove-Item -LiteralPath $SetupPath -Force -ErrorAction SilentlyContinue
   }
 } catch {
+  if ((-not (Test-Path -LiteralPath $InstallExe)) -and (Test-Path -LiteralPath $BackupExe)) {
+    Copy-Item -LiteralPath $BackupExe -Destination $InstallExe -Force -ErrorAction SilentlyContinue
+  }
   [System.IO.File]::WriteAllText($ErrFile, "Ошибка установки: $($_.Exception.Message)", [System.Text.UTF8Encoding]::new($false))
 } finally {
   if (Test-Path -LiteralPath $InstallExe) {
-    Start-Process -FilePath $InstallExe | Out-Null
+    if ($StartHidden -eq 1) {
+      Start-Process -FilePath $InstallExe -ArgumentList '--autostart' | Out-Null
+    } else {
+      Start-Process -FilePath $InstallExe | Out-Null
+    }
   }
   Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
 }
@@ -676,6 +693,7 @@ try {
         .arg(&install_exe)
         .arg("-ErrFile")
         .arg(&err_path)
+        .args(["-StartHidden", if start_hidden { "1" } else { "0" }])
         .creation_flags(CREATE_NO_WINDOW | DETACHED_PROCESS)
         .spawn()
         .map_err(|e| format!("не удалось запустить помощник установки: {e}"))?;
@@ -699,27 +717,113 @@ fn open_url_in_browser(url: &str) -> Result<(), String> {
 
 // ─── Разбор релизов, semver, проверка URL и SHA-256 ──────────────────────────
 
-/// Разбор строгой версии `MAJOR.MINOR.PATCH` (без pre-release суффиксов).
-pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
-    let s = raw.trim().strip_prefix('v').or_else(|| raw.trim().strip_prefix('V')).unwrap_or(raw.trim());
-    if s.is_empty() || s.contains('-') || s.contains('+') {
+/// Полный разбор версии SemVer 2.0 `MAJOR.MINOR.PATCH[-prerelease][+build]`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemVer {
+    pub major: u32,
+    pub minor: u32,
+    pub patch: u32,
+    pub pre: Option<String>,
+}
+
+impl SemVer {
+    pub fn canonical(&self) -> String {
+        match &self.pre {
+            Some(p) => format!("{}.{}.{}-{p}", self.major, self.minor, self.patch),
+            None => format!("{}.{}.{}", self.major, self.minor, self.patch),
+        }
+    }
+}
+
+impl Ord for SemVer {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        let core = (self.major, self.minor, self.patch).cmp(&(other.major, other.minor, other.patch));
+        if core != std::cmp::Ordering::Equal {
+            return core;
+        }
+        match (&self.pre, &other.pre) {
+            (None, None) => std::cmp::Ordering::Equal,
+            (None, Some(_)) => std::cmp::Ordering::Greater, // стабильный релиз новее pre-release
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (Some(a), Some(b)) => {
+                for (pa, pb) in a.split('.').zip(b.split('.')) {
+                    let ord = match (pa.parse::<u64>(), pb.parse::<u64>()) {
+                        (Ok(na), Ok(nb)) => na.cmp(&nb),
+                        (Ok(_), Err(_)) => std::cmp::Ordering::Less,
+                        (Err(_), Ok(_)) => std::cmp::Ordering::Greater,
+                        (Err(_), Err(_)) => pa.cmp(pb),
+                    };
+                    if ord != std::cmp::Ordering::Equal {
+                        return ord;
+                    }
+                }
+                a.split('.').count().cmp(&b.split('.').count())
+            }
+        }
+    }
+}
+
+impl PartialOrd for SemVer {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+pub fn parse_semver_full(raw: &str) -> Option<SemVer> {
+    let trimmed = raw.trim();
+    let s = trimmed.strip_prefix('v').or_else(|| trimmed.strip_prefix('V')).unwrap_or(trimmed);
+    if s.is_empty() {
         return None;
     }
-    let mut parts = s.split('.');
+    let without_build = s.split('+').next().unwrap_or(s);
+    let (core, pre) = match without_build.split_once('-') {
+        Some((c, p)) => {
+            if p.is_empty() || !p.split('.').all(|t| !t.is_empty() && t.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+                return None;
+            }
+            (c, Some(p.to_string()))
+        }
+        None => (without_build, None),
+    };
+    let mut parts = core.split('.');
     let major = parts.next()?.parse::<u32>().ok()?;
     let minor = parts.next()?.parse::<u32>().ok()?;
     let patch = parts.next().unwrap_or("0").parse::<u32>().ok()?;
     if parts.next().is_some() {
         return None;
     }
-    Some((major, minor, patch))
+    Some(SemVer { major, minor, patch, pre })
+}
+
+/// Разбор строгой стабильной версии `MAJOR.MINOR.PATCH` (без pre-release суффиксов).
+pub fn parse_semver(raw: &str) -> Option<(u32, u32, u32)> {
+    let v = parse_semver_full(raw)?;
+    if v.pre.is_some() || raw.contains('+') {
+        return None;
+    }
+    Some((v.major, v.minor, v.patch))
+}
+
+fn allow_prerelease() -> bool {
+    std::env::var("PC_UPDATE_PRERELEASE").as_deref() == Ok("1")
+}
+
+/// Сравнение версий: pre-release кандидаты принимаются только при `allow_pre == true`,
+/// при этом стабильный релиз (`1.0.0`) всегда считается новее pre-release текущей сборки (`1.0.0-rc.1`).
+pub fn is_newer_with_pre(candidate: &str, current: &str, allow_pre: bool) -> bool {
+    match (parse_semver_full(candidate), parse_semver_full(current)) {
+        (Some(cand), Some(curr)) => {
+            if cand.pre.is_some() && !allow_pre {
+                return false;
+            }
+            cand > curr
+        }
+        _ => false,
+    }
 }
 
 pub fn is_newer(candidate: &str, current: &str) -> bool {
-    match (parse_semver(candidate), parse_semver(current)) {
-        (Some(a), Some(b)) => a > b,
-        _ => false,
-    }
+    is_newer_with_pre(candidate, current, allow_prerelease())
 }
 
 fn parse_digest_hex(s: &str) -> Option<String> {
@@ -764,7 +868,7 @@ pub fn is_allowed_download_url(download_url: &str, tag: &str, api_endpoint: &str
 }
 
 fn is_valid_found(f: &FoundRelease, api_endpoint: &str) -> bool {
-    if parse_semver(&f.version).is_none() || f.tag.is_empty() || f.asset_name.is_empty() {
+    if parse_semver_full(&f.version).is_none() || f.tag.is_empty() || f.asset_name.is_empty() {
         return false;
     }
     if !is_allowed_download_url(&f.download_url, &f.tag, api_endpoint) {
@@ -856,15 +960,16 @@ fn is_setup_exe(name: &str) -> bool {
 
 fn parse_release_json(body: &[u8], current_version: &str, api_endpoint: &str) -> Result<Option<FoundRelease>, String> {
     let rel: GhRelease = serde_json::from_slice(body).map_err(|e| format!("Ошибка разбора ответа GitHub: {e}"))?;
-    if rel.draft || rel.prerelease {
+    let allow_pre = allow_prerelease();
+    if rel.draft || (rel.prerelease && !allow_pre) {
         return Ok(None);
     }
     let tag = rel.tag_name.trim().to_string();
-    let Some((maj, min, pat)) = parse_semver(&tag) else {
+    let Some(parsed) = parse_semver_full(&tag) else {
         return Ok(None);
     };
-    let version = format!("{maj}.{min}.{pat}");
-    if !is_newer(&version, current_version) {
+    let version = parsed.canonical();
+    if !is_newer_with_pre(&version, current_version, allow_pre) {
         return Ok(None);
     }
 
@@ -975,7 +1080,7 @@ fn download_and_verify(
     let safe_ver: String = found
         .version
         .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-')
         .collect();
     let final_path = update_dir.join(format!("ProjectsControl-Setup-{safe_ver}.exe"));
     let part_path = update_dir.join(format!("ProjectsControl-Setup-{safe_ver}.exe.part"));
@@ -1239,7 +1344,15 @@ mod tests {
         assert!(is_newer("v1.0.0", "0.9.9"));
         assert!(!is_newer("0.2.0", "0.2.0"));
         assert!(!is_newer("0.1.9", "0.2.0"));
-        assert!(!is_newer("0.3.0-rc1", "0.2.0"));
+        assert!(!is_newer_with_pre("0.3.0-rc1", "0.2.0", false));
+
+        // Pre-release политика: RC-сборка обновляется до стабильной 1.0.0 без флага,
+        // а pre-release кандидаты принимаются только при allow_pre == true.
+        assert!(is_newer_with_pre("1.0.0", "1.0.0-rc.1", false));
+        assert!(!is_newer_with_pre("1.0.0-rc.2", "1.0.0-rc.1", false));
+        assert!(is_newer_with_pre("1.0.0-rc.2", "1.0.0-rc.1", true));
+        assert!(is_newer_with_pre("1.0.0-rc.10", "1.0.0-rc.2", true));
+        assert!(!is_newer_with_pre("1.0.0-rc.1", "1.0.0", true));
     }
 
     #[test]

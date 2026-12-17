@@ -49,6 +49,12 @@ pub async fn module_refresh(state: State<'_, AppState>, module_id: String, _sect
 }
 
 #[tauri::command]
+pub async fn refresh_all(state: State<'_, AppState>) -> Result<(), String> {
+    state.core.handle.clone().refresh_all().await;
+    Ok(())
+}
+
+#[tauri::command]
 pub async fn notif_mark_read(state: State<'_, AppState>, module_ids: Option<Vec<String>>) -> Result<(), String> {
     let ids = module_ids.map(|v| v.into_iter().map(ModuleId::new).collect());
     state.core.handle.clone().mark_read(ids).await;

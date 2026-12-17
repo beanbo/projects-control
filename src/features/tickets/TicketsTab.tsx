@@ -7,9 +7,11 @@ import {
   ticketsHandoffGui,
   ticketsImportHtml,
   ticketsList,
+  ticketsOpenAttachment,
   ticketsOpenPath,
   ticketsPromptPreview,
   ticketsPrompts,
+  ticketsSetLocal,
   type Prompts,
   type TicketFull,
   type TicketRow,
@@ -113,14 +115,19 @@ function TicketList({ rows, selId, onPick, onImport, err }: { rows: TicketRow[];
   );
 }
 
+const LOCAL_STATES = ['queued', 'understanding', 'plan', 'implementing', 'review', 'delivered'] as const;
+
 function TicketCard({ moduleId, ticketId, prompts, bump }: { moduleId: string; ticketId: string; prompts: Prompts; bump: number }) {
   const [full, setFull] = useState<TicketFull | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [actionErr, setActionErr] = useState<string | null>(null);
+  const [branchDraft, setBranchDraft] = useState('');
 
   useEffect(() => {
     ticketsGet(moduleId, ticketId)
       .then((f) => {
         setFull(f);
+        setBranchDraft(f.local.branch ?? '');
         setErr(null);
       })
       .catch((e) => setErr((e as { text?: string })?.text ?? 'не удалось прочитать тикет'));
@@ -139,7 +146,21 @@ function TicketCard({ moduleId, ticketId, prompts, bump }: { moduleId: string; t
   if (!full) return <div className="tk-card tk-empty">Загрузка…</div>;
 
   const t = full.ticket;
-  const branch = full.local.branch || '—';
+  const updateLocal = async (patch: Record<string, unknown>) => {
+    setActionErr(null);
+    try {
+      await ticketsSetLocal(moduleId, ticketId, patch);
+    } catch (e) {
+      setActionErr((e as { text?: string })?.text ?? 'не удалось обновить локальное состояние');
+    }
+  };
+  const commitBranch = () => {
+    const clean = branchDraft.trim();
+    if (clean !== (full.local.branch ?? '')) {
+      void updateLocal({ branch: clean });
+    }
+  };
+
   return (
     <div className="tk-card">
       <div className="tk-card__head">
@@ -147,9 +168,19 @@ function TicketCard({ moduleId, ticketId, prompts, bump }: { moduleId: string; t
         <span className="tk-pill" style={{ color: mantisColor(t.status), background: tint(mantisColor(t.status)) }}>
           Mantis · {t.status || '—'}
         </span>
-        <span className="tk-pill" style={{ color: localColor(full.local.state), background: tint(localColor(full.local.state)) }}>
-          {full.local.state}
-        </span>
+        <select
+          className="tk-pill tk-state-sel"
+          aria-label="Локальный статус тикета"
+          value={full.local.state}
+          style={{ color: localColor(full.local.state), background: tint(localColor(full.local.state)) }}
+          onChange={(e) => void updateLocal({ state: e.target.value })}
+        >
+          {LOCAL_STATES.map((st) => (
+            <option key={st} value={st}>
+              {st}
+            </option>
+          ))}
+        </select>
         <span className="tk-card__spacer" />
         {t.source_host && <span className="tk-card__src">источник: {t.source_host}</span>}
       </div>
@@ -160,8 +191,22 @@ function TicketCard({ moduleId, ticketId, prompts, bump }: { moduleId: string; t
         <Field label="Приоритет · серьёзность" value={`${t.priority || '—'} · ${t.severity || '—'}`} />
         <Field label="Подан" value={t.submitted} mono />
         <Field label="Обновлён" value={t.updated} mono />
-        <Field label="Ветка" value={branch} mono />
+        <div className="tk-field">
+          <div className="tk-field__l">Ветка</div>
+          <input
+            className="tk-branch-in mono"
+            value={branchDraft}
+            placeholder="не указана"
+            spellCheck={false}
+            onChange={(e) => setBranchDraft(e.target.value)}
+            onBlur={commitBranch}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+            }}
+          />
+        </div>
       </div>
+      {actionErr && <div className="tk-err" role="alert">{actionErr}</div>}
       {t.description && <div className="tk-desc">{t.description}</div>}
       {t.bugnotes.length > 0 && (
         <div className="tk-block">
@@ -178,13 +223,27 @@ function TicketCard({ moduleId, ticketId, prompts, bump }: { moduleId: string; t
           <div className="tk-block__title">Локально</div>
           {full.links.map((ln, i) => (
             <div key={i} className="tk-link">
-              <span className="tk-link__k">{ln.label}</span>
+              <span className="tk-link__k">{ln.kind === 'attachment' ? 'вложение' : ln.kind === 'branch' ? 'ветка' : ln.label}</span>
               {ln.rel ? (
-                <button className="linkbtn mono tk-link__v" onClick={() => void ticketsOpenPath(moduleId, ln.rel!).catch(() => {})}>
+                <button
+                  className="linkbtn mono tk-link__v"
+                  onClick={() => void ticketsOpenPath(moduleId, ln.rel!).catch((e) => setActionErr((e as { text?: string })?.text ?? 'не удалось открыть путь'))}
+                >
                   {ln.rel} ↗
                 </button>
+              ) : ln.attachment_index != null ? (
+                <button
+                  className="linkbtn mono tk-link__v"
+                  onClick={() =>
+                    void ticketsOpenAttachment(moduleId, ticketId, ln.attachment_index!).catch((e) =>
+                      setActionErr((e as { text?: string })?.text ?? 'не удалось открыть вложение'),
+                    )
+                  }
+                >
+                  {ln.label} ↗
+                </button>
               ) : (
-                <span className="mono tk-link__v">—</span>
+                <span className="mono tk-link__v">{ln.kind === 'branch' || ln.kind === 'attachment' ? ln.label : '—'}</span>
               )}
             </div>
           ))}
@@ -368,9 +427,9 @@ function ClaudeBlock({
       {cli && (
         <div className={cx('tk-cli', running && 'tk-cli--run')}>
           <div className="tk-cli__head">
-            <span>claude -p · {cli.state === 'running' ? 'идёт…' : cli.state === 'done' ? 'завершено' : cli.state === 'failed' ? 'упало' : cli.state === 'cancelled' ? 'отменено' : cli.state}</span>
+            <span>claude -p · {cli.state === 'running' ? 'идёт…' : cli.state === 'done' ? 'завершено' : cli.state === 'failed' ? 'упало' : cli.state === 'killed' || cli.state === 'cancelled' ? 'отменено' : cli.state}</span>
             {running && (
-              <button className="linkbtn" onClick={() => void ticketsCancelCli(moduleId, ticketId).catch(() => {})}>
+              <button className="linkbtn" onClick={() => void ticketsCancelCli(moduleId, ticketId).catch((e) => setErr((e as { text?: string })?.text ?? 'не удалось отменить запуск'))}>
                 отменить
               </button>
             )}
@@ -399,6 +458,17 @@ function ImportDialog({ moduleId, onClose, onDone }: { moduleId: string; onClose
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busy) {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [busy, onClose]);
 
   const doImport = async (path: string | null, body: string | null) => {
     setBusy(true);

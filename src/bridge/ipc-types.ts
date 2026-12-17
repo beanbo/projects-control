@@ -33,6 +33,7 @@ export type { LintCount } from './ipc/LintCount';
 export type { LogLine } from './ipc/LogLine';
 export type { LogTail } from './ipc/LogTail';
 export type { LogTailView } from './ipc/LogTailView';
+export type { MaintenanceView } from './ipc/MaintenanceView';
 export type { ManifestView } from './ipc/ManifestView';
 export type { ModuleId } from './ipc/ModuleId';
 export type { ModulePatch } from './ipc/ModulePatch';

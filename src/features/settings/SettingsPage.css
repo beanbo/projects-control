@@ -200,6 +200,108 @@
   color: var(--text-4);
   white-space: nowrap;
 }
+.atable__expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  text-align: left;
+}
+.atable__caret {
+  color: var(--text-4);
+  font-size: 11px;
+  width: 10px;
+  flex: none;
+}
+.atable__lints-btn--warn {
+  color: var(--suspect);
+}
+.ainsp {
+  padding: 10px 18px 12px 34px;
+  background: var(--bg);
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 11.5px;
+}
+.ainsp__meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  color: var(--text-3);
+}
+.ainsp__err {
+  color: var(--err);
+}
+.ainsp__token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-btn);
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+}
+.ainsp__tokstatus--ok { color: var(--ok); }
+.ainsp__tokstatus--miss { color: var(--suspect); }
+.ainsp__del { color: var(--err); }
+.ainsp__block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ainsp__title {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-4);
+}
+.ainsp__lints {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ainsp__lints li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.ainsp__code {
+  color: var(--suspect);
+  background: var(--suspect-bg);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 11px;
+}
+.ainsp__cnt {
+  font-family: var(--font-mono);
+  color: var(--text-4);
+  font-size: 11px;
+}
+.ainsp__desc {
+  color: var(--text-2);
+}
+.ainsp__paths {
+  color: var(--text-3);
+  font-size: 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
 .atable__acts {
   display: flex;
   justify-content: flex-end;

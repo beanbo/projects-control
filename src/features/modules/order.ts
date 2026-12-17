@@ -23,3 +23,19 @@ export function reorder(prev: string[], modules: Record<string, ModuleView>): st
   if (prev.length === next.length && prev.every((id, i) => id === next[i])) return prev;
   return next;
 }
+
+/**
+ * Отложенная пересортировка при наведении курсора на сетку Обзора (§4.1):
+ * пока курсор над сеткой, существующие плитки не прыгают под мышью; удалённые
+ * убираются, новые дописываются в хвост. При уходе курсора порядок сразу выравнивается.
+ */
+export function reconcileHoverOrder(displayed: string[], latest: string[], hovered: boolean): string[] {
+  if (!hovered || displayed.length === 0) return latest;
+  const latestSet = new Set(latest);
+  const kept = displayed.filter((id) => latestSet.has(id));
+  const keptSet = new Set(kept);
+  const added = latest.filter((id) => !keptSet.has(id));
+  const merged = added.length > 0 ? [...kept, ...added] : kept;
+  if (merged.length === displayed.length && merged.every((id, i) => id === displayed[i])) return displayed;
+  return merged;
+}

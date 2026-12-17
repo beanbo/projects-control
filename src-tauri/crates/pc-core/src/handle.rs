@@ -20,13 +20,16 @@ pub enum CoreIn {
     RefreshAll { reply: oneshot::Sender<()> },
     RunAction { module_id: ModuleId, action_id: String, confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     ApplyRestart { module_id: ModuleId, confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
+    ApplyReload { module_id: ModuleId, confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     PutVar { module_id: ModuleId, name: String, value: String, reply: oneshot::Sender<CmdResult<PutOutcome>> },
     Reveal { module_id: ModuleId, name: String, reply: oneshot::Sender<CmdResult<SecretString>> },
     VarCopy { module_id: ModuleId, name: String, reply: oneshot::Sender<CmdResult<()>> },
     LogTail { module_id: ModuleId, file: String, before: Option<u64>, reply: oneshot::Sender<CmdResult<LogTailView>> },
+    LogPath { module_id: ModuleId, file: String, reply: oneshot::Sender<CmdResult<std::path::PathBuf>> },
     EditsDiscard { module_id: ModuleId, reply: oneshot::Sender<CmdResult<()>> },
     SettingsUpdate { patch: serde_json::Value, base: u64, reply: oneshot::Sender<CmdResult<crate::store::settings::Settings>> },
     AgentTokenSet { module_id: ModuleId, token: String, reply: oneshot::Sender<CmdResult<()>> },
+    AgentTokenDelete { module_id: ModuleId, reply: oneshot::Sender<CmdResult<()>> },
     ToastActivated { intent: UiIntent },
     UiIntentAck { token: u64 },
     SetHidden(bool),
@@ -100,6 +103,10 @@ impl CoreHandle {
         self.ask(|reply| CoreIn::ApplyRestart { module_id, confirmed, reply }).await
     }
 
+    pub async fn apply_reload(&self, module_id: ModuleId, confirmed: bool) -> CmdResult<JobRef> {
+        self.ask(|reply| CoreIn::ApplyReload { module_id, confirmed, reply }).await
+    }
+
     pub async fn put_var(&self, module_id: ModuleId, name: String, value: String) -> CmdResult<PutOutcome> {
         self.ask(|reply| CoreIn::PutVar { module_id, name, value, reply }).await
     }
@@ -116,6 +123,10 @@ impl CoreHandle {
         self.ask(|reply| CoreIn::LogTail { module_id, file, before, reply }).await
     }
 
+    pub async fn log_path(&self, module_id: ModuleId, file: String) -> CmdResult<std::path::PathBuf> {
+        self.ask(|reply| CoreIn::LogPath { module_id, file, reply }).await
+    }
+
     pub async fn edits_discard(&self, module_id: ModuleId) -> CmdResult<()> {
         self.ask(|reply| CoreIn::EditsDiscard { module_id, reply }).await
     }
@@ -126,6 +137,10 @@ impl CoreHandle {
 
     pub async fn agent_token_set(&self, module_id: ModuleId, token: String) -> CmdResult<()> {
         self.ask(|reply| CoreIn::AgentTokenSet { module_id, token, reply }).await
+    }
+
+    pub async fn agent_token_delete(&self, module_id: ModuleId) -> CmdResult<()> {
+        self.ask(|reply| CoreIn::AgentTokenDelete { module_id, reply }).await
     }
 
     pub async fn toast_activated(&self, intent: UiIntent) {

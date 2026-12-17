@@ -325,12 +325,13 @@ fn module_menu(app: &AppHandle, i: usize, m: &pc_core::ports::TrayModule) -> tau
     let sep2 = PredefinedMenuItem::separator(app)?;
     let sep3 = PredefinedMenuItem::separator(app)?;
 
-    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = Vec::new();
-    items.push(Box::new(head));
-    items.push(Box::new(sep1));
-    items.push(Box::new(open));
-    items.push(Box::new(events));
-    items.push(Box::new(sep2));
+    let mut items: Vec<Box<dyn tauri::menu::IsMenuItem<tauri::Wry>>> = vec![
+        Box::new(head),
+        Box::new(sep1),
+        Box::new(open),
+        Box::new(events),
+        Box::new(sep2),
+    ];
     // Действия — те же, что кнопки модуля: список объявляет агент. Многоточие в подписи
     // означает, что пункт откроет окно и диалог подтверждения, а не выполнит действие.
     if let Some(reason) = &m.actions_blocked {

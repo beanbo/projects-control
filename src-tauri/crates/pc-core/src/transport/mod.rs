@@ -1,7 +1,6 @@
 //! Транспорты (§3.4): Strategy-трейт `AgentTransport`, контекст `Cx`, фабрика `build`.
 //! Шаг 1 — HTTP `status`/`events`; остальные методы по умолчанию `Unsupported` (реализуются на шаге 2).
 
-pub mod file;
 pub mod none;
 pub mod http;
 
@@ -13,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use secrecy::SecretString;
 
-use pc_contract::raw::{RawAction, RawData, RawEvent, RawJob, RawLogTail, RawPutResult, RawStatus, RawVar};
+use pc_contract::raw::{RawAction, RawActiveJob, RawData, RawEvent, RawJob, RawLogTail, RawPutResult, RawStatus, RawVar};
 
 use crate::config::ModuleConfig;
 use crate::pools::Lane;
@@ -104,14 +103,17 @@ pub trait AgentTransport: Send + Sync + 'static {
     async fn job(&self, _cx: Cx, _job: &str) -> TResult<RawJob> {
         Err(TransportError::new(ErrKind::Unsupported, "job не поддержан"))
     }
+    /// Опциональный список активных job `GET /jobs` (C13).
+    async fn jobs(&self, _cx: Cx) -> TResult<Vec<RawActiveJob>> {
+        Err(TransportError::new(ErrKind::Unsupported, "jobs не поддержан"))
+    }
 }
 
-/// Фабрика по `transport.kind`.
+/// Фабрика по `transport.kind` (v1.0: HTTP loopback и `none` для модулей в планах).
 pub fn build(cfg: &ModuleConfig, client: reqwest::Client) -> Arc<dyn AgentTransport> {
     use pc_contract::manifest::Transport;
     match &cfg.manifest.transport {
         Transport::Http { url, .. } => Arc::new(http::HttpTransport::new(url.clone(), client, cfg.auth, cfg.token.clone())),
-        Transport::File { dir, .. } => Arc::new(file::FileTransport::new(dir.clone())),
         Transport::None => Arc::new(none::NoTransport),
     }
 }

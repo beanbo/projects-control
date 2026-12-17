@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 # ---------------------------------------------------------------- настройки
 
-PORT = 8181
+PORT = int(os.environ.get("PC_AGENT_PORT", "8181"))
 # Пусто — заголовок не проверяется. Заполните, если слушаете не только петлю.
 TOKEN = os.environ.get("PC_AGENT_TOKEN", "")
 
@@ -125,9 +125,19 @@ def start_action(action_id):
             if j["action"] == action_id and j["state"] == "running":
                 return jid
         jid = uuid.uuid4().hex[:12]
-        JOBS[jid] = {"action": action_id, "state": "running", "output": ""}
+        JOBS[jid] = {"action": action_id, "state": "running", "output": "", "started": now_iso()}
     threading.Thread(target=_run_action, args=(jid, action_id), daemon=True).start()
     return jid
+
+
+def list_active_jobs():
+    """Список выполняющихся заданий для GET /jobs (перезахват после перезапуска пульта)."""
+    with _jobs_lock:
+        return [
+            {"job": jid, "action": j["action"], "state": j["state"], "started": j["started"]}
+            for jid, j in JOBS.items()
+            if j["state"] == "running"
+        ]
 
 
 def _run_action(jid, action_id):
@@ -174,8 +184,9 @@ def tail(name, nbytes=65536, before=None):
 
 def build_status():
     status, text, detail = probe_cached()
+    checked_at = now_iso()
     return {
-        "ts": now_iso(),
+        "ts": checked_at,
         "status": status,
         "status_text": text,          # до трёх слов, без техники
         "status_detail": detail,      # техническая причина одной строкой
@@ -186,9 +197,19 @@ def build_status():
         "last_restart": None,
         "restart_hint": "перезапуск занимает около 20 с, в это время проект недоступен",
         "health_24h": _health.value(),
-        # ПРАВИТЬ: реальные процессы и проверки проекта.
+        # ПРАВИТЬ: реальные процессы и проверки проекта (id + checked_at + fresh_for_sec позволяют
+        # выбирать проверку в Настройках уведомлений и видеть устаревание замера).
         "procs": [
-            {"name": "агент", "detail": "отвечает", "state": "жив", "level": "ok"},
+            {
+                "id": "agent_alive",
+                "name": "агент",
+                "detail": "отвечает",
+                "state": "жив",
+                "level": "ok",
+                "checked_at": checked_at,
+                "fresh_for_sec": CHECK_EVERY_SEC * 3,
+                "next_step": "Проверьте журнал агента и статус процесса",
+            },
         ],
     }
 
@@ -245,7 +266,10 @@ def build_actions():
 
 
 def build_data():
-    """ПРАВИТЬ: от трёх до семи счётчиков и одна таблица не длиннее 50 строк."""
+    """ПРАВИТЬ: от трёх до семи счётчиков и одна таблица не длиннее 50 строк.
+
+    Опционально в table можно указать widths (например ["2fr", "100px", "80px"]).
+    """
     return {"counters": [], "table": None}
 
 
@@ -262,6 +286,7 @@ class Handler(BaseHTTPRequestHandler):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("X-PC-Contract", "1")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -292,6 +317,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"value": v})
         if parts == ["actions"]:
             return self._send(200, build_actions())
+        if parts == ["jobs"]:
+            return self._send(200, list_active_jobs())
         if len(parts) == 2 and parts[0] == "jobs":
             with _jobs_lock:
                 j = JOBS.get(parts[1])

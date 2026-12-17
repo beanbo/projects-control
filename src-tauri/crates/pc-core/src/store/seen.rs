@@ -223,22 +223,23 @@ fn is_synthetic(seen_key: &str) -> bool {
 /// остальное съели смены статуса и прочие служебные записи. Событие старше этой глубины
 /// пульт считает новым и может показать тостом повторно.
 fn gc_module(m: &mut ModuleSeen, now: u64) {
+    type SeenEntry = (String, u64);
     if m.seen.len() > AGENT_MAX || m.seen.values().any(|&r| now.saturating_sub(r) > MONTH_MS) {
-        let (mut synth, mut agent): (Vec<(String, u64)>, Vec<(String, u64)>) = m
+        let (mut synth, mut agent): (Vec<SeenEntry>, Vec<SeenEntry>) = m
             .seen
             .iter()
             .filter(|(_, &r)| now.saturating_sub(r) <= MONTH_MS)
             .map(|(k, v)| (k.clone(), *v))
             .partition(|(k, _)| is_synthetic(k));
         for (bucket, cap) in [(&mut agent, AGENT_MAX), (&mut synth, SYNTH_MAX)] {
-            bucket.sort_by(|a, b| b.1.cmp(&a.1));
+            bucket.sort_by_key(|a| std::cmp::Reverse(a.1));
             bucket.truncate(cap);
         }
         m.seen = agent.into_iter().chain(synth).collect();
     }
     if m.toasted.len() > 100 {
-        let mut kept: Vec<(String, u64)> = m.toasted.iter().map(|(k, v)| (k.clone(), *v)).collect();
-        kept.sort_by(|a, b| b.1.cmp(&a.1));
+        let mut kept: Vec<SeenEntry> = m.toasted.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        kept.sort_by_key(|a| std::cmp::Reverse(a.1));
         kept.truncate(100);
         m.toasted = kept.into_iter().collect();
     }

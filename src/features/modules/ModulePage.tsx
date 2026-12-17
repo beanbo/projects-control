@@ -9,7 +9,8 @@ import { logKey, logTime } from './log';
 import { fmtTime, fmtDuration, count, NOUNS } from '@/lib/format';
 import { applyHint, applyLabel, T } from '@/lib/texts';
 import { enumOptions, validateVar } from '@/lib/validation';
-import { actionRun, editsDiscard, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
+import { actionRun, editsDiscard, logOpenInExplorer, logTail, uiViewChanged, varCopy, varPut, varReveal } from '@/bridge/commands';
+import { computeVirtualWindow, LOG_ROW_HEIGHT, LOG_VIRTUAL_THRESHOLD } from './virtual';
 import { TicketsTab } from '@/features/tickets/TicketsTab';
 import './ModulePage.css';
 
@@ -98,6 +99,7 @@ function TabBtn({ label, active, onClick, badge, badgeErr }: { label: string; ac
 
 function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
   const openConfirm = useStore((s) => s.openConfirm);
+  const [actErr, setActErr] = useState<Record<string, string>>({});
   const st = m.status?.status ?? null;
   const actions = m.actions ?? [];
   const primary = actions.find((a) => a.kind === 'primary');
@@ -107,10 +109,19 @@ function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
   );
 
   const trigger = (a: Action) => {
+    setActErr((cur) => {
+      if (!cur[a.id]) return cur;
+      const next = { ...cur };
+      delete next[a.id];
+      return next;
+    });
     if (a.kind === 'primary' || a.kind === 'danger') {
       openConfirm({ moduleId: m.id as string, actionId: a.id, title: a.label, body: a.confirm?.body ?? '', verb: a.confirm?.verb ?? a.label, danger: a.kind === 'danger' });
     } else {
-      void actionRun(m.id as string, a.id, false).catch(() => {});
+      void actionRun(m.id as string, a.id, false).catch((e) => {
+        const msg = (e as { text?: string })?.text ?? 'не удалось запустить действие';
+        setActErr((cur) => ({ ...cur, [a.id]: msg }));
+      });
     }
   };
   const job = (a: Action) => m.jobs.find((j) => j.action_id === a.id);
@@ -154,6 +165,7 @@ function ModuleHeader({ m, onBack }: { m: ModuleView; onBack: () => void }) {
                 {job(a)?.state === 'running' ? 'Выполняется…' : a.label}
               </button>
               <JobLine j={job(a)} />
+              {actErr[a.id] && <div className="act__result act__result--err">{actErr[a.id]}</div>}
             </div>
           ))}
         </div>
@@ -296,6 +308,13 @@ function DataTableView({ t }: { t: DataTable }) {
   const [all, setAll] = useState(false);
   const [query, setQuery] = useState('');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onFocus = () => searchRef.current?.focus();
+    window.addEventListener('pc:focus-search', onFocus);
+    return () => window.removeEventListener('pc:focus-search', onFocus);
+  }, []);
   const needle = query.trim().toLowerCase();
   const filtered = useMemo(() => {
     if (!needle) return t.rows;
@@ -316,6 +335,7 @@ function DataTableView({ t }: { t: DataTable }) {
         <div className="dtable__controls">
           {t.rows.length > 4 && (
             <input
+              ref={searchRef}
               type="search"
               className="dtable__search"
               placeholder="Фильтр строк…"
@@ -383,10 +403,28 @@ function DataTableView({ t }: { t: DataTable }) {
 // ---------- Переменные ----------
 function VarsTab({ m }: { m: ModuleView }) {
   const openConfirm = useStore((s) => s.openConfirm);
+  const [discardBusy, setDiscardBusy] = useState(false);
+  const [discardErr, setDiscardErr] = useState<string | null>(null);
   const vars = m.vars ?? [];
-  const restartEdits = m.edits.filter((e) => e.applied === 'restart_required');
+  const pendingEdits = m.edits.filter((e) => e.applied === 'restart_required' || e.applied === 'reload_required');
+  const hasRestart = pendingEdits.some((e) => e.applied === 'restart_required');
+  const hasReloadAction = (m.actions ?? []).some((a) => a.id.toLowerCase() === 'reload');
+  const useReload = !hasRestart && hasReloadAction;
   const hot = vars.filter((v) => v.hot);
   const other = vars.filter((v) => !v.hot);
+
+  const onDiscard = async () => {
+    if (discardBusy) return;
+    setDiscardBusy(true);
+    setDiscardErr(null);
+    try {
+      await editsDiscard(m.id as string);
+    } catch (e) {
+      setDiscardErr((e as { text?: string })?.text ?? 'не удалось откатить правки');
+    } finally {
+      setDiscardBusy(false);
+    }
+  };
 
   return (
     <div className="vars">
@@ -397,21 +435,45 @@ function VarsTab({ m }: { m: ModuleView }) {
           интеграции · <span className="apply--manual">руками</span> — только на сервере · <span className="apply--locked">не менять</span> —
           только чтение.
         </span>
-        {restartEdits.length > 0 && (
+        {pendingEdits.length > 0 && (
           <div className="vars__apply">
-            <span>{count(restartEdits.length, NOUNS.change)} · после перезапуска</span>
+            <span>
+              {count(pendingEdits.length, NOUNS.change)} · {useReload ? 'после перезагрузки' : 'после перезапуска'}
+            </span>
             <button
               className="btn btn--primary"
-              onClick={() => openConfirm({ moduleId: m.id as string, applyRestart: true, title: 'Перезапустить и применить', body: 'Перезапуск применит сохранённые правки переменных.', verb: 'Перезапустить', danger: false })}
+              disabled={discardBusy}
+              onClick={() =>
+                openConfirm(
+                  useReload
+                    ? {
+                        moduleId: m.id as string,
+                        applyReload: true,
+                        title: 'Перезагрузить и применить',
+                        body: 'Перезагрузка применит сохранённые правки переменных.',
+                        verb: 'Перезагрузить',
+                        danger: false,
+                      }
+                    : {
+                        moduleId: m.id as string,
+                        applyRestart: true,
+                        title: 'Перезапустить и применить',
+                        body: 'Перезапуск применит сохранённые правки переменных.',
+                        verb: 'Перезапустить',
+                        danger: false,
+                      },
+                )
+              }
             >
-              Перезапустить и применить
+              {useReload ? 'Перезагрузить и применить' : 'Перезапустить и применить'}
             </button>
-            <button className="btn" onClick={() => void editsDiscard(m.id as string)}>
-              Отменить
+            <button className="btn" disabled={discardBusy} onClick={() => void onDiscard()}>
+              {discardBusy ? 'Откатываю…' : 'Отменить'}
             </button>
           </div>
         )}
       </div>
+      {discardErr && <div className="vars__err" role="alert">{discardErr}</div>}
       <VarGroup title="Часто меняют" vars={hot} m={m} open />
       <VarGroup title="Остальные" vars={other} m={m} />
     </div>
@@ -455,8 +517,20 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState('');
   const [err, setErr] = useState<string | null>(null);
+  const [rowErr, setRowErr] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
   const [revealed, setRevealed] = useState<string | null>(null);
+  const revealTimer = useRef<ReturnType<typeof setTimeout>>();
+  const copyTimer = useRef<ReturnType<typeof setTimeout>>();
   const edit = m.edits.find((e) => e.name === v.name);
+
+  useEffect(
+    () => () => {
+      clearTimeout(revealTimer.current);
+      clearTimeout(copyTimer.current);
+    },
+    [],
+  );
 
   const opts = enumOptions(v.type);
   const save = async () => {
@@ -468,17 +542,31 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
     try {
       await varPut(m.id as string, v.name, value);
       setEditing(false);
+      setRowErr(null);
     } catch (x) {
       setErr((x as { text?: string })?.text ?? 'ошибка');
     }
   };
   const reveal = async () => {
+    setRowErr(null);
     try {
       const r = await varReveal(m.id as string, v.name);
       setRevealed(r.value);
-      setTimeout(() => setRevealed(null), 10000);
-    } catch {
-      /* ignore */
+      clearTimeout(revealTimer.current);
+      revealTimer.current = setTimeout(() => setRevealed(null), 10000);
+    } catch (x) {
+      setRowErr((x as { text?: string })?.text ?? 'не удалось показать секрет');
+    }
+  };
+  const copy = async () => {
+    setRowErr(null);
+    try {
+      await varCopy(m.id as string, v.name);
+      setCopied(true);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopied(false), 1500);
+    } catch (x) {
+      setRowErr((x as { text?: string })?.text ?? 'не удалось скопировать');
     }
   };
 
@@ -527,6 +615,7 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
             )}
             {edit && <span className="varrow__mark">изменено · {applyLabel(v.apply)}</span>}
             {v.flag && <span className="varrow__flag">{v.flag}</span>}
+            {rowErr && <span className="varrow__err">{rowErr}</span>}
           </>
         )}
       </div>
@@ -535,20 +624,20 @@ function VarRow({ v, m }: { v: Var; m: ModuleView }) {
         {!editing && (
           <>
             {v.writable && m.transport.caps.put_var ? (
-              <button className="linkbtn" onClick={() => { setEditing(true); setErr(null); setValue(opts && !opts.includes(v.value ?? '') ? opts[0] : (v.value ?? '')); }}>
+              <button className="linkbtn" onClick={() => { setEditing(true); setErr(null); setRowErr(null); setValue(opts && !opts.includes(v.value ?? '') ? opts[0] : (v.value ?? '')); }}>
                 изменить
               </button>
             ) : (
               <span className="varrow__ro">только чтение</span>
             )}
             {v.secret && m.transport.caps.reveal && (
-              <button className="linkbtn" onClick={reveal}>
+              <button className="linkbtn" onClick={() => void reveal()}>
                 показать
               </button>
             )}
             {!v.secret && (
-              <button className="linkbtn" onClick={() => void varCopy(m.id as string, v.name)}>
-                копировать
+              <button className="linkbtn" onClick={() => void copy()}>
+                {copied ? 'скопировано ✓' : 'копировать'}
               </button>
             )}
           </>
@@ -610,15 +699,53 @@ function LogConsole({ m }: { m: ModuleView }) {
   const [query, setQuery] = useState('');
   const [follow, setFollow] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [logErr, setLogErr] = useState<string | null>(null);
+  const [moreNote, setMoreNote] = useState<string | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportH, setViewportH] = useState(440);
   const win = useStore((s) => (file ? s.logs[logKey(m.id as string, file)] : undefined));
   const setLogWindow = useStore((s) => s.setLogWindow);
   const prependLog = useStore((s) => s.prependLog);
   const scroller = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const moreTimer = useRef<ReturnType<typeof setTimeout>>();
+
+  useEffect(() => () => clearTimeout(moreTimer.current), []);
 
   useEffect(() => {
-    if (!file) return;
+    const onFocus = () => searchRef.current?.focus();
+    window.addEventListener('pc:focus-search', onFocus);
+    return () => window.removeEventListener('pc:focus-search', onFocus);
+  }, []);
+
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => setViewportH(el.clientHeight || 440));
+    ro.observe(el);
+    setViewportH(el.clientHeight || 440);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    setLogErr(null);
+    setMoreNote(null);
     void uiViewChanged(m.id as string, 'events', file);
-    logTail(m.id as string, file).then((t) => setLogWindow(m.id as string, t)).catch(() => {});
+    if (!file) return;
+    let alive = true;
+    logTail(m.id as string, file)
+      .then((t) => {
+        if (!alive) return;
+        setLogWindow(m.id as string, t);
+        setLogErr(null);
+      })
+      .catch((e) => {
+        if (!alive) return;
+        setLogErr((e as { text?: string })?.text ?? 'не удалось прочитать хвост лога');
+      });
+    return () => {
+      alive = false;
+    };
   }, [m.id, file]);
 
   const needle = query.trim().toLowerCase();
@@ -635,24 +762,36 @@ function LogConsole({ m }: { m: ModuleView }) {
   useEffect(() => {
     if (!follow || !scroller.current) return;
     scroller.current.scrollTop = scroller.current.scrollHeight;
+    setScrollTop(scroller.current.scrollTop);
   }, [lines.length, follow, file]);
 
   const onScroll = () => {
     const el = scroller.current;
     if (!el) return;
+    setScrollTop(el.scrollTop);
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 28;
     if (!atBottom && follow) setFollow(false);
   };
 
+  const virtualized = lines.length > LOG_VIRTUAL_THRESHOLD;
+  const vwin = virtualized ? computeVirtualWindow(lines.length, scrollTop, viewportH) : null;
+  const visibleLines = vwin ? lines.slice(vwin.start, vwin.end) : lines;
+
   const loadMore = async () => {
     if (!file || !win) return;
     setFollow(false);
+    setLogErr(null);
+    setMoreNote(null);
     try {
       const chunk = await logTail(m.id as string, file, win.start);
       const ok = prependLog(m.id as string, chunk);
-      if (!ok) console.info('новых строк нет');
-    } catch {
-      /* ignore */
+      if (!ok) {
+        setMoreNote('новых строк нет');
+        clearTimeout(moreTimer.current);
+        moreTimer.current = setTimeout(() => setMoreNote(null), 3000);
+      }
+    } catch (e) {
+      setLogErr((e as { text?: string })?.text ?? 'не удалось догрузить лог');
     }
   };
 
@@ -691,26 +830,43 @@ function LogConsole({ m }: { m: ModuleView }) {
       {win && (
         <div className="console__toolbar">
           <input
+            ref={searchRef}
             type="search"
             className="console__search"
-            placeholder="Поиск по загруженному хвосту…"
+            placeholder="Поиск по загруженному хвосту… (Ctrl+F)"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {needle && <span className="console__matches">{lines.length} из {win.lines.length}</span>}
+          {needle && (
+            <>
+              <span className="console__matches">{lines.length} из {win.lines.length}</span>
+              <button type="button" className="linkbtn" onClick={() => setQuery('')}>сбросить</button>
+            </>
+          )}
         </div>
       )}
+      {logErr && <div className="console__err" role="alert">{logErr}</div>}
       {win && win.gapBefore != null && <div className="console__gap">пропущено {Math.round(win.gapBefore / 1024)} КБ — лог растёт быстрее обновления</div>}
-      <div className="console__body" ref={scroller} onScroll={onScroll}>
-        {!win && <div className="console__empty">{file ? 'хвост лога не прочитан' : 'в манифесте нет файлов логов'}</div>}
+      <div className={cx('console__body', virtualized && 'console__body--virt')} ref={scroller} onScroll={onScroll}>
+        {!win && !logErr && <div className="console__empty">{file ? 'хвост лога не прочитан' : 'в манифесте нет файлов логов'}</div>}
         {win && lines.length === 0 && <div className="console__empty">по фильтру строк нет</div>}
-        {lines.map((l, i) => (
-          <div key={i} className={cx('logline', `logline--${l.level}`)}>
-            <span className="logline__ts" title={l.ts ?? ''}>{logTime(l.ts)}</span>
-            <span className="logline__lvl">{LVL_LABEL[l.level] ?? ''}</span>
-            <span className="logline__text">{l.text}{l.repeat > 1 ? ` ×${l.repeat}` : ''}</span>
-          </div>
-        ))}
+        {vwin && vwin.topPad > 0 && <div style={{ height: vwin.topPad }} aria-hidden />}
+        {visibleLines.map((l, idx) => {
+          const i = vwin ? vwin.start + idx : idx;
+          return (
+            <div
+              key={i}
+              className={cx('logline', `logline--${l.level}`, virtualized && 'logline--virt')}
+              style={virtualized ? { height: LOG_ROW_HEIGHT } : undefined}
+              title={virtualized ? l.text : undefined}
+            >
+              <span className="logline__ts" title={l.ts ?? ''}>{logTime(l.ts)}</span>
+              <span className="logline__lvl">{LVL_LABEL[l.level] ?? ''}</span>
+              <span className="logline__text">{l.text}{l.repeat > 1 ? ` ×${l.repeat}` : ''}</span>
+            </div>
+          );
+        })}
+        {vwin && vwin.bottomPad > 0 && <div style={{ height: vwin.bottomPad }} aria-hidden />}
         {win && <div className="console__caret">▍</div>}
       </div>
       {win && (
@@ -720,11 +876,24 @@ function LogConsole({ m }: { m: ModuleView }) {
             {win.size >= 1048576 ? `${Math.round(win.size / 1048576)} МБ` : `${Math.max(1, Math.round(win.size / 1024))} КБ`}
           </span>
           <div className="console__footacts">
+            {moreNote && <span className="console__note">{moreNote}</span>}
+            {file && (
+              <button
+                className="linkbtn"
+                onClick={() =>
+                  void logOpenInExplorer(m.id as string, file).catch((e) =>
+                    setLogErr((e as { text?: string })?.text ?? 'не удалось открыть файл в проводнике'),
+                  )
+                }
+              >
+                файл ↗
+              </button>
+            )}
             <button className="linkbtn" disabled={lines.length === 0} onClick={copyVisible}>
               {copied ? 'скопировано ✓' : 'копировать'}
             </button>
             {win.start > 0 && (
-              <button className="linkbtn" onClick={loadMore}>
+              <button className="linkbtn" onClick={() => void loadMore()}>
                 ещё 64 КБ ↑
               </button>
             )}

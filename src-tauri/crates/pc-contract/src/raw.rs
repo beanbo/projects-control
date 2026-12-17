@@ -102,6 +102,19 @@ pub struct RawJob {
     pub output: Option<Value>,
 }
 
+/// Элемент списка активных заданий `GET /jobs` (C13).
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct RawActiveJob {
+    #[serde(default)]
+    pub job: Option<Value>,
+    #[serde(default)]
+    pub action: Option<Value>,
+    #[serde(default)]
+    pub state: Option<Value>,
+    #[serde(default)]
+    pub started: Option<Value>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct RawData {
     #[serde(default)]
@@ -120,21 +133,4 @@ pub struct RawLogTail {
     pub offset: Option<Value>,
     #[serde(default)]
     pub text: Option<Value>,
-}
-
-/// Файловый транспорт: `state.json` целиком.
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct RawState {
-    #[serde(default)]
-    pub contract: Option<Value>,
-    #[serde(default)]
-    pub status: Option<RawStatus>,
-    #[serde(default)]
-    pub vars: Option<Value>,
-    #[serde(default)]
-    pub actions: Option<Value>,
-    #[serde(default)]
-    pub data: Option<RawData>,
-    #[serde(default)]
-    pub logs: Option<Value>,
 }

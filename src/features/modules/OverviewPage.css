@@ -201,6 +201,25 @@
 .overview__empty {
   color: var(--text-2);
 }
+.overview__maint {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-btn);
+  border: 1px solid rgba(227, 166, 58, 0.35);
+  background: rgba(227, 166, 58, 0.08);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.overview__maint-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--suspect);
+  flex: none;
+}
 .tile__observations, .tile__checks {
   color: var(--text-3);
   font-size: 12px;

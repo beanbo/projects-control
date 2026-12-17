@@ -1,6 +1,6 @@
 # Projects control
 
-Пульт управления проектами (Windows 11). Tauri 2 + React 18 + TypeScript + Vite. Спецификация и контракт — в `handoff/`.
+Пульт управления проектами (Windows 11). Tauri 2 + React 18 + TypeScript + Vite. Контракт агентов v1.0 и инструменты интеграции — в `integration/` (`integration/CONTRACT.md`, `integration/verify-agent.mjs`, шаблоны Python/Node).
 
 ## Запуск в разработке
 
@@ -29,7 +29,15 @@ npm run release:publish # тесты → release-сборка → SHA-256 → т
 ([расширенный](integration/game-mode-plus-targets.json)).
 На время переключения и работы игрового режима ядро автоматически приостанавливает опрос модулей.
 
-Инсталлятор ставит в `%LOCALAPPDATA%\Projects control`, ярлык — в «Пуск» с AUMID и ToastActivatorCLSID.
+Инсталлятор ставит в `%LOCALAPPDATA%\Projects control`, ярлык — в «Пуск» с AUMID и ToastActivatorCLSID. При полной деинсталляции NSIS-хук (`src-tauri/nsis/hooks.nsh`) удаляет задачу автозапуска, HKCU-ключи и ярлык, сохраняя `%APPDATA%\ProjectsControl`.
+
+## Ключевые возможности v1.0
+
+- **Обзор и мониторинг**: 5-уровневый статус, отложенная пересортировка под курсором, баннер паузы (`Maintenance Mode`), инспектор контракта с пояснением всех 45 кодов замечаний, удаление/замена токенов и диагностическая сводка без секретов.
+- **Логи и данные**: виртуализованная консоль логов (> 160 строк), живой поиск (`Ctrl+F`), копирование, открытие файла в Проводнике, таблица `/data` с фильтром и копированием ячеек.
+- **Переменные и действия**: раздельные `reload` и `restart` потоки, реальный откат `PUT prev` при отмене правок, перезахват активных заданий `GET /jobs` после перезапуска пульта.
+- **Тикеты**: импорт Mantis HTML, безопасное открытие вложений, редактирование статуса/ветки, автообновление списка по изменениям на диске, потоковый вывод `claude -p` (`stdout` + `stderr`) без зависаний.
+- **Клавиатура**: `Esc`, `Alt+←`, `F5`/`Ctrl+R`, `Ctrl+F`, focus trap и безопасный автофокус в диалогах подтверждения.
 
 ## Тесты и типы
 
@@ -39,7 +47,7 @@ npm run typecheck
 npm test                # vitest (со шага 1)
 ```
 
-Rust: `cd src-tauri && cargo test --workspace`. Токен из скрипта: см. `handoff/` и `--set-token <id>` (stdin, коды 0/2/3).
+Rust: `cd src-tauri && cargo test --workspace` и `cargo clippy --workspace --all-targets -- -D warnings`. Smoke-проверка release-бинаря в dev-профиле: `tools/smoke-dev.ps1`. Токен из скрипта: см. `integration/CONTRACT.md` и `--set-token <id>` (stdin, коды 0/2/3).
 
 ## Структура
 

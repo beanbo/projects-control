@@ -51,7 +51,15 @@ pub enum ActorMsg {
     LogTail { file: String, before: Option<u64>, reply: oneshot::Sender<CmdResult<LogTailView>> },
     DiscardEdits { reply: oneshot::Sender<CmdResult<()>> },
     ApplyRestart { confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
+    ApplyReload { confirmed: bool, reply: oneshot::Sender<CmdResult<JobRef>> },
     Shutdown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LinkMode {
+    None,
+    AllPending,
+    ReloadOnly,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -227,7 +235,7 @@ impl ModuleActor {
                 _ = t_status.tick(), if !planned && !self.paused => self.poll_status().await,
                 _ = t_events.tick(), if !planned && !self.paused => self.poll_events().await,
                 _ = t_data.tick(), if !planned && !self.paused => self.poll_data().await,
-                _ = t_log.tick(), if self.open_log.is_some() => self.log_tick().await,
+                _ = t_log.tick(), if self.open_log.is_some() && !self.paused => self.log_tick().await,
                 _ = t_jobs.tick(), if self.has_running_job() => self.jobs_tick().await,
             }
         }
@@ -294,11 +302,16 @@ impl ModuleActor {
                 }
             }
             ActorMsg::RunAction { action_id, confirmed, link_edits, reply } => {
-                let r = self.run_action(&action_id, confirmed, link_edits).await;
+                let mode = if link_edits { LinkMode::AllPending } else { LinkMode::None };
+                let r = self.run_action(&action_id, confirmed, mode).await;
                 let _ = reply.send(r);
             }
             ActorMsg::ApplyRestart { confirmed, reply } => {
                 let r = self.apply_restart(confirmed).await;
+                let _ = reply.send(r);
+            }
+            ActorMsg::ApplyReload { confirmed, reply } => {
+                let r = self.apply_reload(confirmed).await;
                 let _ = reply.send(r);
             }
             ActorMsg::PutVar { name, value, reply } => {
@@ -317,8 +330,8 @@ impl ModuleActor {
                 let _ = reply.send(r);
             }
             ActorMsg::DiscardEdits { reply } => {
-                self.discard_edits();
-                let _ = reply.send(Ok(()));
+                let r = self.discard_edits().await;
+                let _ = reply.send(r);
             }
         }
         false
@@ -389,6 +402,7 @@ impl ModuleActor {
                 if !self.primed {
                     self.primed = true;
                     self.poll_vars_actions().await;
+                    self.recover_active_jobs().await;
                     self.poll_data().await;
                     self.poll_events().await;
                 }
@@ -485,7 +499,7 @@ impl ModuleActor {
             }
         }
         if added {
-            self.ring.make_contiguous().sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+            self.ring.make_contiguous().sort_by_key(|a| std::cmp::Reverse(a.ts_ms));
             while self.ring.len() > RING_MAX {
                 self.ring.pop_back();
             }
@@ -733,31 +747,28 @@ impl ModuleActor {
             return;
         }
         // HTTP: агент отдаёт хвост; берём пересечение с tail_end.
-        match self.transport.log_tail(self.cx(Lane::Ui, 5000), &file, None).await {
-            Ok(raw) => {
-                let n = normalize::log_tail(&raw);
-                let lines = pc_tail::parse_lines(&n.value.text, self.filter_out(&file));
-                let start = n.value.offset;
-                let end = n.value.offset + n.value.text.len() as u64;
-                let rotated = n.value.size < from;
-                if end <= from && !rotated {
-                    return; // новых строк нет (mock отдаёт тот же хвост, M11)
-                }
-                if let Some(o) = self.open_log.as_mut() {
-                    o.tail_end = end;
-                    o.size = n.value.size;
-                }
-                self.deps.sink.send(crate::view::CoreMessageBody::LogAppend {
-                    id: self.id.clone(),
-                    file,
-                    size: n.value.size,
-                    range: [start, end],
-                    rotated,
-                    encoding: EncodingView { encoding: "utf-8".into(), locked: true },
-                    lines,
-                });
+        if let Ok(raw) = self.transport.log_tail(self.cx(Lane::Ui, 5000), &file, None).await {
+            let n = normalize::log_tail(&raw);
+            let lines = pc_tail::parse_lines(&n.value.text, self.filter_out(&file));
+            let start = n.value.offset;
+            let end = n.value.offset + n.value.text.len() as u64;
+            let rotated = n.value.size < from;
+            if end <= from && !rotated {
+                return; // новых строк нет (mock отдаёт тот же хвост, M11)
             }
-            Err(_) => {}
+            if let Some(o) = self.open_log.as_mut() {
+                o.tail_end = end;
+                o.size = n.value.size;
+            }
+            self.deps.sink.send(crate::view::CoreMessageBody::LogAppend {
+                id: self.id.clone(),
+                file,
+                size: n.value.size,
+                range: [start, end],
+                rotated,
+                encoding: EncodingView { encoding: "utf-8".into(), locked: true },
+                lines,
+            });
         }
     }
 
@@ -765,8 +776,100 @@ impl ModuleActor {
         self.cfg.manifest.logs.iter().find(|l| l.name == file).map(|l| l.filter_out.as_slice()).unwrap_or(&[])
     }
 
+    /// Перезахват активных job после перезапуска пульта через опциональный `GET /jobs` (C13).
+    /// Также проверяет привязанные к job метки из `edits.json`, если задание успело завершиться в офлайне.
+    async fn recover_active_jobs(&mut self) {
+        let mut active_ids = std::collections::HashSet::new();
+        if let Some(_permit) = self.acquire(Lane::Bg).await {
+            if let Ok(raw) = self.transport.jobs(self.cx(Lane::Bg, 4000)).await {
+                let norm = normalize::active_jobs(&raw);
+                self.count_lints(&norm.lints);
+                let mut added = false;
+                for aj in norm.value {
+                    if aj.state != pc_contract::model::JobState::Running {
+                        continue;
+                    }
+                    active_ids.insert(aj.job.clone());
+                    if self.jobs.contains_key(&aj.action) {
+                        continue;
+                    }
+                    let timeout_sec = self
+                        .actions
+                        .as_ref()
+                        .and_then(|list| list.iter().find(|a| a.id == aj.action))
+                        .map(|a| a.timeout_sec)
+                        .unwrap_or(90);
+                    self.jobs.insert(
+                        aj.action.clone(),
+                        Job {
+                            action_id: aj.action,
+                            job: aj.job,
+                            started: Instant::now(),
+                            state: "running".into(),
+                            output: String::new(),
+                            finished: None,
+                            timeout_sec,
+                            polls: 0,
+                        },
+                    );
+                    added = true;
+                }
+                if added {
+                    self.write_jobs();
+                }
+            }
+        }
+        // Если в edits.json остались метки, привязанные к job из прошлой сессии, и этого job уже нет среди активных —
+        // проверим его финальный статус один раз (Done → снять метки; Failed/404 → отвязать job).
+        let linked_jobs: Vec<String> = self
+            .edits
+            .values()
+            .filter_map(|m| m.job.clone())
+            .filter(|j| !active_ids.contains(j))
+            .collect::<std::collections::HashSet<_>>()
+            .into_iter()
+            .collect();
+        for job_id in linked_jobs {
+            let Some(_permit) = self.acquire(Lane::Bg).await else { break };
+            match self.transport.job(self.cx(Lane::Bg, 3000), &job_id).await {
+                Ok(raw) => {
+                    let n = normalize::job(&raw);
+                    match n.value.state {
+                        pc_contract::model::JobState::Done => {
+                            let cleared = self.deps.edits.clear_linked(&self.id, &job_id);
+                            for name in cleared {
+                                self.edits.remove(&name);
+                            }
+                            self.write_edits();
+                        }
+                        pc_contract::model::JobState::Failed => {
+                            self.deps.edits.unlink_job(&self.id, &job_id);
+                            for m in self.edits.values_mut() {
+                                if m.job.as_deref() == Some(job_id.as_str()) {
+                                    m.job = None;
+                                }
+                            }
+                            self.write_edits();
+                        }
+                        pc_contract::model::JobState::Running => {}
+                    }
+                }
+                Err(e) if e.kind == ErrKind::NotFound => {
+                    self.deps.edits.unlink_job(&self.id, &job_id);
+                    for m in self.edits.values_mut() {
+                        if m.job.as_deref() == Some(job_id.as_str()) {
+                            m.job = None;
+                        }
+                    }
+                    self.write_edits();
+                }
+                Err(_) => {}
+            }
+        }
+    }
+
     // ---------- Actions / Jobs ----------
-    async fn run_action(&mut self, action_id: &str, confirmed: bool, link_edits: bool) -> CmdResult<JobRef> {
+    async fn run_action(&mut self, action_id: &str, confirmed: bool, link_mode: LinkMode) -> CmdResult<JobRef> {
         let action = self.actions.as_ref().and_then(|a| a.iter().find(|x| x.id == action_id)).cloned();
         let Some(action) = action else { return Err(CoreError::not_found("действие не найдено")) };
         if matches!(action.kind, pc_contract::model::ActionKind::Primary | pc_contract::model::ActionKind::Danger) && !confirmed {
@@ -777,7 +880,11 @@ impl ModuleActor {
                 return Ok(JobRef { action_id: action_id.into(), job: j.job.clone() });
             }
         }
-        let linked = if link_edits { self.restart_marks() } else { Vec::new() };
+        let linked = match link_mode {
+            LinkMode::None => Vec::new(),
+            LinkMode::AllPending => self.pending_marks(false),
+            LinkMode::ReloadOnly => self.pending_marks(true),
+        };
         let Some(_permit) = self.acquire(Lane::Ui).await else { return Err(CoreError::busy()) };
         let job = self.transport.run_action(self.cx(Lane::Ui, 5000), action_id, action.timeout_sec).await.map_err(map_err)?;
         if !linked.is_empty() {
@@ -801,14 +908,38 @@ impl ModuleActor {
         if !confirmed {
             return Err(CoreError::invalid("действие требует подтверждения"));
         }
-        // primary-действие (первое) — «Перезапустить и применить» со связанными метками.
+        // primary-действие (первое) — «Перезапустить и применить» со связанными метками (включая reload).
         let primary = self.actions.as_ref().and_then(|a| a.iter().find(|x| matches!(x.kind, pc_contract::model::ActionKind::Primary)).or_else(|| a.first())).map(|a| a.id.clone());
         let Some(id) = primary else { return Err(CoreError::not_found("нет primary-действия")) };
-        self.run_action(&id, true, true).await
+        self.run_action(&id, true, LinkMode::AllPending).await
     }
 
-    fn restart_marks(&self) -> Vec<String> {
-        self.edits.iter().filter(|(_, m)| m.applied == "restart_required" && m.job.is_none()).map(|(k, _)| k.clone()).collect()
+    /// Применить правки `reload_required`: вызывает действие `reload`, при его отсутствии — фолбэк на primary (`restart`).
+    async fn apply_reload(&mut self, confirmed: bool) -> CmdResult<JobRef> {
+        if !confirmed {
+            return Err(CoreError::invalid("действие требует подтверждения"));
+        }
+        let reload_id = self.actions.as_ref().and_then(|a| a.iter().find(|x| x.id.eq_ignore_ascii_case("reload")).map(|x| x.id.clone()));
+        if let Some(id) = reload_id {
+            self.run_action(&id, true, LinkMode::ReloadOnly).await
+        } else {
+            self.apply_restart(true).await
+        }
+    }
+
+    fn pending_marks(&self, reload_only: bool) -> Vec<String> {
+        self.edits
+            .iter()
+            .filter(|(_, m)| {
+                m.job.is_none()
+                    && if reload_only {
+                        m.applied == "reload_required"
+                    } else {
+                        m.applied == "restart_required" || m.applied == "reload_required"
+                    }
+            })
+            .map(|(k, _)| k.clone())
+            .collect()
     }
 
     fn has_running_job(&self) -> bool {
@@ -927,13 +1058,49 @@ impl ModuleActor {
         self.deps.os.clipboard(&value).map_err(CoreError::os)
     }
 
-    fn discard_edits(&mut self) {
-        let names: Vec<String> = self.edits.keys().cloned().collect();
-        for name in names {
-            self.deps.edits.remove(&self.id, &name);
+    /// Отмена правок (§3.8): для не-секретов с сохранённым `prev` откатываем значение через PUT;
+    /// для секретов (`prev == None`) просто снимаем метку. При отказе PUT метка остаётся.
+    async fn discard_edits(&mut self) -> CmdResult<()> {
+        let items: Vec<(String, Option<String>)> = self.edits.iter().map(|(k, m)| (k.clone(), m.prev.clone())).collect();
+        let mut failed: Vec<String> = Vec::new();
+        let mut any_put = false;
+        for (name, prev) in items {
+            if let Some(old_val) = prev {
+                if !self.transport.caps().put_var {
+                    failed.push(format!("{name}: только чтение"));
+                    continue;
+                }
+                let Some(permit) = self.acquire(Lane::Ui).await else {
+                    failed.push(format!("{name}: занято"));
+                    continue;
+                };
+                let res = self.transport.put_var(self.cx(Lane::Ui, 6000), &name, &old_val).await;
+                drop(permit);
+                match res {
+                    Ok(_) => {
+                        self.deps.edits.remove(&self.id, &name);
+                        self.edits.remove(&name);
+                        any_put = true;
+                    }
+                    Err(e) => {
+                        failed.push(format!("{name}: {}", map_err(e).text));
+                    }
+                }
+            } else {
+                self.deps.edits.remove(&self.id, &name);
+                self.edits.remove(&name);
+            }
         }
-        self.edits.clear();
         self.write_edits();
+        if any_put {
+            self.poll_vars_actions().await;
+            self.poll_status().await;
+        }
+        if failed.is_empty() {
+            Ok(())
+        } else {
+            Err(CoreError::new("os", format!("не удалось откатить правки: {}", failed.join("; "))))
+        }
     }
 
     // ---------- каналы / события ----------

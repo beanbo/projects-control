@@ -80,3 +80,8 @@ pub async fn tickets_cancel_cli(state: State<'_, AppState>, module_id: String, i
 pub async fn tickets_open_path(state: State<'_, AppState>, module_id: String, rel: String) -> R<()> {
     Ok(state.tickets.open_path(&mid(module_id), &rel)?)
 }
+
+#[tauri::command]
+pub async fn tickets_open_attachment(state: State<'_, AppState>, module_id: String, id: String, index: usize) -> R<()> {
+    Ok(state.tickets.open_attachment(&mid(module_id), &id, index)?)
+}

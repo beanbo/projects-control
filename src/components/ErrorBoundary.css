@@ -1,0 +1,51 @@
+.eb {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--bg);
+  color: var(--text);
+}
+.eb__box {
+  width: 520px;
+  max-width: 100%;
+  background: var(--bg-card);
+  border: 1px solid var(--border-2);
+  border-top: 3px solid var(--err);
+  border-radius: var(--radius-card);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.eb__eyebrow {
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--err);
+  text-transform: uppercase;
+}
+.eb__title {
+  font-size: 17px;
+  font-weight: 600;
+}
+.eb__msg {
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-btn);
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+}
+.eb__hint {
+  font-size: 12px;
+  color: var(--text-3);
+  line-height: 1.5;
+}
+.eb__actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 6px;
+}

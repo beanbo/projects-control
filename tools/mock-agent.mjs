@@ -239,10 +239,25 @@ const server = http.createServer(async (req, res) => {
   if (part === 'actions' && req.method === 'GET') return send(200, actions(m));
   if (part === 'actions' && req.method === 'POST') {
     const job = Math.random().toString(36).slice(2, 8);
-    jobs.set(job, { state: 'running', output: `${decodeURIComponent(sub)}: started`, t: Date.now() });
+    const action = decodeURIComponent(sub);
+    jobs.set(job, { module: m.id, action, state: 'running', output: `${action}: started`, t: Date.now(), started: new Date().toISOString() });
     return send(202, { job });
   }
   if (part === 'jobs') {
+    if (!sub) {
+      const active = [];
+      for (const [jid, j] of jobs) {
+        if (j.module !== m.id) continue;
+        if (Date.now() - j.t > 1800) {
+          j.state = 'done';
+          j.output += '\nok';
+        }
+        if (j.state === 'running') {
+          active.push({ job: jid, action: j.action, state: j.state, started: j.started });
+        }
+      }
+      return send(200, active);
+    }
     const j = jobs.get(sub);
     if (!j) return send(404, {});
     if (Date.now() - j.t > 1800) {

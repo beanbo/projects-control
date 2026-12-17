@@ -12,6 +12,7 @@ const args = process.argv.slice(2);
 const base = (args.find((a) => !a.startsWith('--')) || '').replace(/\/+$/, '');
 const token = argOf('--token');
 const logFile = argOf('--log');
+const strict = args.includes('--strict');
 
 function argOf(name) {
   const i = args.indexOf(name);
@@ -98,6 +99,15 @@ async function checkStatus() {
   if (bytes > 1_048_576) add('status', '/status', 'ответ больше 1 МБ — приложение его отбросит');
   if (ms > 2000) add('status', '/status', `ответ ${ms} мс, бюджет 2000 мс — кэшируйте проверки`);
   else note(`/status отвечает за ${ms} мс`);
+  const contractHdr = res.headers.get('x-pc-contract');
+  if (!contractHdr) {
+    if (strict) add('contract', 'X-PC-Contract', 'рекомендуется заголовок X-PC-Contract: 1');
+    else note('заголовок X-PC-Contract не передан (считается 1)');
+  } else if (!/^\d+$/.test(contractHdr.trim())) {
+    add('contract', 'X-PC-Contract', `некорректная версия контракта «${contractHdr}»`);
+  } else {
+    note(`X-PC-Contract: ${contractHdr.trim()}`);
+  }
 
   if (!STATUS.includes(json.status)) add('status_unknown', 'status', `«${json.status}» — не одно из ${STATUS.join(', ')}`);
   checkText(json.status_text, 'status_text', LIMIT.status_text, 'status_text_missing');
@@ -237,6 +247,22 @@ async function checkActions() {
   note(`/actions: ${json.length} действий`);
 }
 
+async function checkJobs() {
+  const { res, json } = await get('/jobs');
+  if (res.status === 404) return note('/jobs не реализован (опционально, нужен для перезахвата долгих job)');
+  if (!res.ok) return add('jobs', '/jobs', `HTTP ${res.status}`);
+  if (!Array.isArray(json)) return add('jobs', '/jobs', 'ожидался массив');
+  const JOB_STATES = ['running', 'done', 'failed'];
+  json.forEach((j, i) => {
+    if (!isObj(j)) return add('jobs', `jobs[${i}]`, 'ожидался объект { job, action, state }');
+    if (typeof j.job !== 'string' || !j.job.trim()) add('jobs', `jobs[${i}].job`, 'требуется непустой id задания');
+    if (typeof j.action !== 'string' || !j.action.trim()) add('jobs', `jobs[${i}].action`, 'требуется id действия');
+    if (j.state !== undefined && !JOB_STATES.includes(j.state)) add('job_state_unknown', `jobs[${i}].state`, `«${j.state}»`);
+    checkTs(j.started, `jobs[${i}].started`, 'ts_invalid');
+  });
+  note(`/jobs: ${json.length} активных заданий`);
+}
+
 async function checkData() {
   const { res, json } = await get('/data');
   if (res.status === 404) return note('/data не реализован — счётчиков и таблицы не будет');
@@ -307,6 +333,7 @@ async function checkLog(name) {
     await checkEvents();
     await checkVars();
     await checkActions();
+    await checkJobs();
     await checkData();
     if (logFile) await checkLog(logFile);
   } catch (e) {

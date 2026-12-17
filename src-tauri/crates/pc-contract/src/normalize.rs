@@ -92,7 +92,7 @@ impl Ctx {
             None | Some(Value::Null) => None,
             Some(Value::Number(n)) => n.as_f64(),
             Some(Value::String(s)) => {
-                let t = s.trim().replace(' ', "").replace('\u{a0}', "");
+                let t = s.trim().replace([' ', '\u{a0}'], "");
                 if let Ok(n) = t.parse::<f64>() {
                     Some(n)
                 } else if is_placeholder(s) {
@@ -515,6 +515,38 @@ pub fn job(raw: &RawJob) -> Normalized<Job> {
     Normalized { value: Job { state, output }, lints: cx.lints }
 }
 
+/// Нормализация списка активных заданий `GET /jobs` (C13).
+pub fn active_jobs(raw: &[RawActiveJob]) -> Normalized<Vec<ActiveJob>> {
+    let mut cx = Ctx::new(false);
+    let mut out = Vec::with_capacity(raw.len());
+    for (i, item) in raw.iter().enumerate() {
+        let f = |n: &str| format!("jobs[{i}].{n}");
+        let Some(job_id) = cx.ident(item.job.as_ref(), &f("job"), limits::ACTION_ID).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let Some(action) = cx.ident(item.action.as_ref(), &f("action"), limits::ACTION_ID).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let state = match item.state.as_ref().and_then(|v| v.as_str()) {
+            Some("running") | None => JobState::Running,
+            Some("done") => JobState::Done,
+            Some("failed") => JobState::Failed,
+            other => {
+                cx.lint_sample("job_state_unknown", &f("state"), other.unwrap_or(""));
+                JobState::Running
+            }
+        };
+        let started = item
+            .started
+            .as_ref()
+            .and_then(|v| v.as_str())
+            .and_then(parse_ts)
+            .map(|dt| dt.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+        out.push(ActiveJob { job: job_id, action, state, started });
+    }
+    Normalized { value: out, lints: cx.lints }
+}
+
 /// Хвост строки в `limit` символов без управляющих символов (кроме `\n`/`\t`).
 pub fn tail_chars(s: &str, limit: usize) -> String {
     let cleaned: String = s.chars().filter(|c| *c == '\n' || *c == '\t' || (*c as u32 >= 0x20 && !(0x7f..0xa0).contains(&(*c as u32)))).collect();
@@ -791,5 +823,27 @@ mod tests {
         assert_eq!(job(&j).value.state, JobState::Running);
         assert_eq!(tail_chars(&"a".repeat(10), 3), "aaa");
         assert_eq!(job_ref(&serde_json::from_str(r#"{"job":"abc"}"#).unwrap()).as_deref(), Some("abc"));
+    }
+
+    #[test]
+    fn active_jobs_rules() {
+        let raw: Vec<RawActiveJob> = serde_json::from_str(
+            r#"[
+                {"job":"j1","action":"restart","state":"running","started":"2026-12-16T10:00:00+03:00"},
+                {"job":"j2","action":"reload","state":"weird"},
+                {"job":"","action":"restart"},
+                {"job":"j3"}
+            ]"#,
+        )
+        .unwrap();
+        let n = active_jobs(&raw);
+        assert_eq!(n.value.len(), 2);
+        assert_eq!(n.value[0].job, "j1");
+        assert_eq!(n.value[0].action, "restart");
+        assert_eq!(n.value[0].state, JobState::Running);
+        assert!(n.value[0].started.is_some());
+        assert_eq!(n.value[1].job, "j2");
+        assert_eq!(n.value[1].state, JobState::Running);
+        assert!(codes(&n.lints).contains(&"job_state_unknown"));
     }
 }

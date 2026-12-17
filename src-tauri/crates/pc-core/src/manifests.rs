@@ -183,16 +183,12 @@ pub fn manifest_view_parts(m: &Manifest, load_lints: &[Lint], feature_lints: &[L
 fn transport_desc(m: &Manifest) -> (String, String) {
     match &m.transport {
         manifest::Transport::Http { url, .. } => ("http".into(), url.clone()),
-        manifest::Transport::File { dir, .. } => ("file".into(), dir.as_ref().map(|p| p.display().to_string()).unwrap_or_else(|| "%LOCALAPPDATA%\\ProjectsControl\\agents\\<id>".into())),
         manifest::Transport::None => ("none".into(), "агента ещё нет".into()),
     }
 }
 
 fn resolved_paths(m: &Manifest) -> Vec<String> {
     let mut out: Vec<String> = m.logs.iter().map(|l| l.path.clone()).collect();
-    if let manifest::Transport::File { dir: Some(d), .. } = &m.transport {
-        out.push(d.display().to_string());
-    }
     if let Some(t) = &m.tickets {
         out.push(t.repo.display().to_string());
     }
@@ -200,12 +196,22 @@ fn resolved_paths(m: &Manifest) -> Vec<String> {
 }
 
 /// Строка таблицы агентов для успешно загруженного модуля.
-pub fn agent_row_loaded(l: &Loaded, state: TransportStatus) -> AgentRow {
+pub fn agent_row_loaded(
+    l: &Loaded,
+    state: TransportStatus,
+    contract_lints: Vec<pc_contract::LintCount>,
+    compat: Compat,
+    token_set: bool,
+) -> AgentRow {
     let (kind, address) = transport_desc(&l.manifest);
     let mut lint_counts: HashMap<String, u32> = HashMap::new();
     for lint in l.lints.iter().chain(l.feature_lints.iter()) {
         *lint_counts.entry(lint.code.clone()).or_insert(0) += 1;
     }
+    let mut manifest_lints: Vec<pc_contract::LintCount> = lint_counts.into_iter().map(|(code, count)| pc_contract::LintCount { code, count }).collect();
+    manifest_lints.sort_by(|a, b| a.code.cmp(&b.code));
+    let mut contract_lints = contract_lints;
+    contract_lints.sort_by(|a, b| a.code.cmp(&b.code));
     AgentRow {
         module_id: l.id.clone(),
         source: l.source.clone(),
@@ -216,10 +222,11 @@ pub fn agent_row_loaded(l: &Loaded, state: TransportStatus) -> AgentRow {
         resolved: resolved_paths(&l.manifest),
         state,
         manifest_error: None,
-        manifest_lints: lint_counts.into_iter().map(|(code, count)| pc_contract::LintCount { code, count }).collect(),
-        contract_lints: Vec::new(),
-        compat: Compat::Same,
+        manifest_lints,
+        contract_lints,
+        compat,
         needs_token: l.manifest.transport.auth_token(),
+        token_set,
         acl_fixable: false,
     }
 }
@@ -244,6 +251,7 @@ pub fn agent_row_failed(f: &Failed, known_id: Option<&String>) -> AgentRow {
         contract_lints: Vec::new(),
         compat: Compat::Same,
         needs_token: false,
+        token_set: false,
         acl_fixable: false,
     }
 }

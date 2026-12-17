@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AgentRow, CoreMessageBody, LogTailView, ModulePatch, ModuleView, Notice, PendingIntent, Settings } from '@/bridge/ipc-types';
+import type { AgentRow, CoreMessageBody, LogTailView, MaintenanceView, ModulePatch, ModuleView, Notice, PendingIntent, Settings } from '@/bridge/ipc-types';
 import type { UpdateView } from '@/bridge/commands';
 import type { Route, ModuleTab } from './ui-slice';
 import { reorder } from '@/features/modules/order';
@@ -10,6 +10,7 @@ export interface ConfirmState {
   moduleId: string;
   actionId?: string;
   applyRestart?: boolean;
+  applyReload?: boolean;
   title: string;
   body: string;
   verb: string;
@@ -28,6 +29,7 @@ interface State {
   notices: Notice[];
   pendingIntent: PendingIntent | null;
   hidden: boolean;
+  maintenance: MaintenanceView;
   lastSeq: number;
   incomplete: boolean;
   connected: boolean;
@@ -47,6 +49,7 @@ interface State {
   closeNotif: () => void;
   openConfirm: (c: ConfirmState) => void;
   closeConfirm: () => void;
+  dismissNotice: (index: number) => void;
   setLogWindow: (moduleId: string, tail: LogTailView) => void;
   prependLog: (moduleId: string, chunk: LogTailView) => boolean;
 }
@@ -74,6 +77,7 @@ export const useStore = create<State>()((set, get) => ({
   notices: [],
   pendingIntent: null,
   hidden: false,
+  maintenance: { active: false, until_ms: null },
   lastSeq: 0,
   incomplete: false,
   connected: false,
@@ -100,6 +104,7 @@ export const useStore = create<State>()((set, get) => ({
         notices: m.notices,
         pendingIntent: m.pending_intent,
         hidden: m.hidden,
+        maintenance: m.maintenance ?? { active: false, until_ms: null },
         lastSeq: m.seq,
         incomplete: false,
         connected: true,
@@ -140,11 +145,17 @@ export const useStore = create<State>()((set, get) => ({
       case 'SettingsChanged':
         set({ settings: m.settings, lastSeq: m.seq });
         break;
-      case 'Notice':
-        set({ notices: [...s.notices, m as unknown as Notice], lastSeq: m.seq });
+      case 'Notice': {
+        const notice: Notice = { key: m.key, args: m.args, level: m.level, text: m.text, sticky: m.sticky };
+        const dup = s.notices.some((n) => n.key === notice.key && n.text === notice.text);
+        set({ notices: dup ? s.notices : [...s.notices, notice], lastSeq: m.seq });
         break;
+      }
       case 'VisibilityChanged':
         set({ hidden: m.hidden, lastSeq: m.seq });
+        break;
+      case 'MaintenanceChanged':
+        set({ maintenance: m.maintenance, lastSeq: m.seq });
         break;
       case 'LogAppend': {
         const key = logKey(m.id as string, m.file);
@@ -176,6 +187,7 @@ export const useStore = create<State>()((set, get) => ({
   closeNotif: () => set({ notifOpen: false }),
   openConfirm: (c) => set({ confirm: c }),
   closeConfirm: () => set({ confirm: null }),
+  dismissNotice: (index) => set((s) => ({ notices: s.notices.filter((_, i) => i !== index) })),
   setLogWindow: (moduleId, tail) => {
     const key = logKey(moduleId, tail.file);
     set((s) => ({ logs: evict({ ...s.logs, [key]: fromTail(tail) }, key) }));

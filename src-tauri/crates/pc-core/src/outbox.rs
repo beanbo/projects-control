@@ -8,7 +8,7 @@ use pc_contract::model::{ActionKind, Status, Status5};
 
 use crate::ids::ModuleId;
 use crate::ports::{OsPort, Sink, SinkHolder, TrayAction, TrayModule, TrayView};
-use crate::view::{CoreMessageBody, ModulePatch, ModuleView, Notice, PendingIntent, SectionMask};
+use crate::view::{CoreMessageBody, MaintenanceView, ModulePatch, ModuleView, Notice, PendingIntent, SectionMask};
 use crate::view_store::ViewStore;
 use crate::store::settings::Settings;
 
@@ -95,12 +95,22 @@ impl Outbox {
     }
 
     /// Собрать `Snapshot` из `ViewStore`, переписать `last_sent`, отправить (ADR-26).
-    pub fn snapshot(&mut self, store: &ViewStore, settings: Settings, notices: Vec<Notice>, hidden: bool, pending: Option<PendingIntent>, agents: Vec<crate::view::AgentRow>) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn snapshot(
+        &mut self,
+        store: &ViewStore,
+        settings: Settings,
+        notices: Vec<Notice>,
+        hidden: bool,
+        pending: Option<PendingIntent>,
+        agents: Vec<crate::view::AgentRow>,
+        maintenance: MaintenanceView,
+    ) {
         // Снять накопленные dirty, чтобы не переслать те же секции сразу после снапшота.
         let _ = store.take_dirty();
         let modules = store.snapshot();
         self.last_sent = modules.iter().map(|v| (v.id.clone(), v.clone())).collect();
-        self.sink.send(CoreMessageBody::Snapshot { modules, agents, settings, notices, hidden, pending_intent: pending });
+        self.sink.send(CoreMessageBody::Snapshot { modules, agents, settings, notices, hidden, pending_intent: pending, maintenance });
         self.update_tray();
     }
 

@@ -246,6 +246,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
     let icon_for_second = id.state_dir().join("icon.png");
     let want_spike_toast = args.spike.as_deref() == Some("toast");
     let autostart = args.autostart;
+    let toast_activated = args.toast_activated;
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -259,6 +260,15 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
         .setup(move |app| {
             // Всё состояние, регистрация AUMID/COM и запуск ядра выполняются ПОСЛЕ проверки
             // single_instance: второй экземпляр завершается до setup и не трогает файлы профиля.
+            // D-1: сначала задаём AUMID процесса и регистрируем COM-активатор тостов, чтобы
+            // холодный запуск из Центра уведомлений (`--toast-activated`) без задержки принимал вызов.
+            if let Err(e) = aumid::set_process_aumid(id.aumid) {
+                tracing::warn!(err = %e, "startup.aumid_process_error");
+            }
+            match toast_activator::start(id.activator_clsid, on_toast_activated) {
+                Ok(()) => tracing::info!(clsid = id.activator_clsid, toast_activated, "startup.activator_registered"),
+                Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
+            }
             let exe = std::env::current_exe().unwrap_or_default();
             let _ = std::fs::create_dir_all(id.state_dir());
             let icon = id.state_dir().join("icon.png");
@@ -273,16 +283,9 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                 Ok(p) => tracing::info!(path = %p.display(), "startup.shortcut"),
                 Err(e) => tracing::warn!(err = %e, "startup.shortcut_error"),
             }
-            if let Err(e) = aumid::set_process_aumid(id.aumid) {
-                tracing::warn!(err = %e, "startup.aumid_process_error");
-            }
-            match toast_activator::start(id.activator_clsid, on_toast_activated) {
-                Ok(()) => tracing::info!(clsid = id.activator_clsid, "startup.activator_registered"),
-                Err(e) => tracing::warn!(err = %e, "startup.activator_error"),
-            }
             MINIMIZE_TO_TRAY.store(read_min_tray(id), Ordering::SeqCst);
             UNLOAD_WEBVIEW.store(read_unload_webview(id), Ordering::SeqCst);
-            let start_hidden = autostart && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
+            let start_hidden = autostart && !toast_activated && MINIMIZE_TO_TRAY.load(Ordering::SeqCst);
 
             let os = std::sync::Arc::new(crate::bridge::OsAdapter);
             let sink = pc_core::ports::SinkHolder::new();
@@ -357,6 +360,12 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
                                 if let Some(w) = h.get_webview_window("main") {
                                     if !w.is_visible().unwrap_or(true) {
                                         let _ = w.destroy();
+                                        if let Some(st) = h.try_state::<AppState>() {
+                                            let core = st.core.handle.clone();
+                                            st.core.spawn(async move {
+                                                core.view_changed(None, None, None).await;
+                                            });
+                                        }
                                         tracing::info!("window.unloaded_in_tray");
                                     }
                                 }
@@ -374,6 +383,7 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             crate::commands::core::ui_view_changed,
             crate::commands::core::manifests_rescan,
             crate::commands::core::module_refresh,
+            crate::commands::core::refresh_all,
             crate::commands::core::notif_mark_read,
             crate::commands::core::ui_intent_ack,
             crate::commands::core::app_quit,
@@ -387,18 +397,22 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             crate::os::updater::update_install,
             crate::os::updater::update_open_release,
             crate::commands::modules::log_tail,
+            crate::commands::modules::log_open_in_explorer,
             crate::commands::modules::action_run,
             crate::commands::modules::edits_apply_restart,
+            crate::commands::modules::edits_apply_reload,
             crate::commands::modules::var_put,
             crate::commands::modules::var_reveal,
             crate::commands::modules::var_copy,
             crate::commands::modules::edits_discard,
             crate::commands::settings::settings_update,
             crate::commands::settings::agent_token_set,
+            crate::commands::settings::agent_token_delete,
+            crate::commands::settings::open_logs_dir,
+            crate::commands::settings::diagnostics_summary,
             crate::commands::settings::autostart_query,
             crate::commands::settings::autostart_set,
             crate::commands::settings::toast_example,
-            crate::commands::settings::agent_dir_fix_acl,
             crate::commands::tickets::tickets_list,
             crate::commands::tickets::tickets_get,
             crate::commands::tickets::tickets_set_local,
@@ -409,8 +423,13 @@ pub fn run(id: &'static Identity, args: Args) -> i32 {
             crate::commands::tickets::tickets_run_cli,
             crate::commands::tickets::tickets_cancel_cli,
             crate::commands::tickets::tickets_open_path,
-        ])
-        .build(tauri::generate_context!());
+            crate::commands::tickets::tickets_open_attachment,
+        ]);
+
+    let mut ctx = tauri::generate_context!();
+    ctx.config_mut().identifier = id.single_instance_id.to_string();
+    ctx.config_mut().product_name = Some(id.display_name.to_string());
+    let app = app.build(ctx);
 
     let app = match app {
         Ok(a) => a,

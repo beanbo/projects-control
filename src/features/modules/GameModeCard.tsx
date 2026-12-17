@@ -183,7 +183,15 @@ export function GameModeCard({ view, forceOpen = false, onClose }: { view: GameV
               <button type="button" className="btn btn--sm" disabled={previewBusy} onClick={() => void runPreview(currentMode)}>
                 {previewBusy ? 'Проверяю…' : 'Проверить цели'}
               </button>
-              <button type="button" className="btn btn--sm" onClick={() => void gameModeOpenConfig(currentMode).catch(() => {})}>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() =>
+                  void gameModeOpenConfig(currentMode).catch((e) =>
+                    setPreviewErr(typeof e === 'string' ? e : (e as { text?: string })?.text ?? 'Не удалось открыть конфиг'),
+                  )
+                }
+              >
                 Конфиг
               </button>
               {canEnable && (

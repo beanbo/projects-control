@@ -191,3 +191,38 @@ fn os_adapter_never_blocks_on_core() {
     let end = app[f..].find("\n}\n").expect("конец show_window_only");
     assert!(!app[f..f + end].contains("block_on"), "show_window_only не должен ждать ядро");
 }
+
+/// Все коды lint'ов из `pc-contract` должны быть задокументированы в `integration/CONTRACT.md`
+/// и иметь русское описание в `src/features/settings/lints.ts`.
+#[test]
+fn contract_lint_codes_match_docs_and_ui() {
+    let root = repo_root();
+    let contract_md = std::fs::read_to_string(root.join("integration").join("CONTRACT.md")).unwrap();
+    let ui_lints = std::fs::read_to_string(root.join("src").join("features").join("settings").join("lints.ts")).unwrap();
+    let sources = [
+        root.join("src-tauri/crates/pc-contract/src/normalize.rs"),
+        root.join("src-tauri/crates/pc-contract/src/manifest.rs"),
+    ];
+    let re = regex::Regex::new(r#"(?:cx\.lint(?:_sample)?|Lint::new)\(\s*"([a-z0-9_]+)""#).unwrap();
+    let mut codes: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for path in sources {
+        let raw = std::fs::read_to_string(&path).unwrap();
+        let src = strip_cfg_test(&raw);
+        for cap in re.captures_iter(&src) {
+            codes.insert(cap[1].to_string());
+        }
+    }
+    assert!(codes.len() >= 30, "ожидали >= 30 кодов lint'ов, нашли {}", codes.len());
+    let mut missing_docs = Vec::new();
+    let mut missing_ui = Vec::new();
+    for code in &codes {
+        if !contract_md.contains(&format!("`{code}`")) {
+            missing_docs.push(code.clone());
+        }
+        if !ui_lints.contains(&format!("{code}:")) {
+            missing_ui.push(code.clone());
+        }
+    }
+    assert!(missing_docs.is_empty(), "коды lint'ов отсутствуют в integration/CONTRACT.md: {missing_docs:?}");
+    assert!(missing_ui.is_empty(), "коды lint'ов отсутствуют в src/features/settings/lints.ts: {missing_ui:?}");
+}

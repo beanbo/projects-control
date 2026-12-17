@@ -226,6 +226,15 @@ ts_export! {
     pub struct Job { pub state: JobState, pub output: String }
 }
 
+/// Активное задание из `GET /jobs` (C13) для перезахвата после перезапуска пульта.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveJob {
+    pub job: String,
+    pub action: String,
+    pub state: JobState,
+    pub started: Option<String>,
+}
+
 ts_export! {
     #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
     pub struct Counter { pub label: String, pub value: String, pub sub: String, pub level: Option<Status5> }

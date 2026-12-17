@@ -1,8 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useStore } from '@/app/store';
 import type { AgentRow, Settings } from '@/bridge/ipc-types';
-import { agentTokenSet, autostartQuery, autostartSet, manifestsRescan, moduleRefresh, pickManifestFile, settingsUpdate, toastExample, updateCheck, updateInstall, updateOpenRelease, type UpdateView } from '@/bridge/commands';
+import { agentTokenDelete, agentTokenSet, autostartQuery, autostartSet, diagnosticsSummary, manifestsRescan, moduleRefresh, openLogsDir, pickManifestFile, settingsUpdate, toastExample, uiViewChanged, updateCheck, updateInstall, updateOpenRelease, type UpdateView } from '@/bridge/commands';
 import { statusColor } from '@/features/modules/model';
+import { fmtTime } from '@/lib/format';
+import { lintDescription } from './lints';
+import type { ModuleView } from '@/bridge/ipc-types';
 import pkg from '../../../package.json';
 import './SettingsPage.css';
 
@@ -46,8 +49,10 @@ export function SettingsPage() {
   const [pathsDirty, setPathsDirty] = useState(false);
   const [pathsBusy, setPathsBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [diagCopied, setDiagCopied] = useState(false);
 
   useEffect(() => {
+    void uiViewChanged(null, null, null);
     autostartQuery().then(setAutostart).catch(() => {});
   }, []);
   useEffect(() => {
@@ -246,6 +251,27 @@ export function SettingsPage() {
             <Row label="Тема · язык" desc="тёмная · русский">
               <span className="srow__fixed">фиксировано</span>
             </Row>
+            <Row label="Диагностика" desc="журнал работы и санитизированная сводка без секретов">
+              <button type="button" className="btn btn--sm" onClick={() => void openLogsDir().catch((e) => setNotice((e as { text?: string })?.text ?? 'не удалось открыть папку логов'))}>
+                Папка логов
+              </button>
+              <button
+                type="button"
+                className="btn btn--sm"
+                onClick={() => {
+                  setNotice(null);
+                  diagnosticsSummary()
+                    .then((text) => navigator.clipboard.writeText(text))
+                    .then(() => {
+                      setDiagCopied(true);
+                      window.setTimeout(() => setDiagCopied(false), 2000);
+                    })
+                    .catch((e) => setNotice((e as { text?: string })?.text ?? 'не удалось скопировать диагностику'));
+                }}
+              >
+                {diagCopied ? 'Скопировано ✓' : 'Сводка'}
+              </button>
+            </Row>
           </div>
           <UpdateCard
             autoCheck={settings.general.auto_check_updates ?? true}
@@ -265,7 +291,7 @@ export function SettingsPage() {
             <button className="btn btn--primary" disabled={pathsBusy || pathsDirty} onClick={() => void attach()}>Подключить модуль</button>
           </div>
         </div>
-        <AgentsTable agents={agents} onDetach={(a) => void detach(a)} busy={pathsBusy || pathsDirty} />
+        <AgentsTable agents={agents} modules={modules} onDetach={(a) => void detach(a)} onNotice={setNotice} busy={pathsBusy || pathsDirty} />
       </div>
 
       {showClaude && <ClaudeSettings tickets={(settings.features?.tickets ?? {}) as ClaudeCfg} onSave={(k, v) => patch({ features: { tickets: { [k]: v } } })} />}
@@ -350,7 +376,19 @@ function Picker({ label, desc, value, opts, onChange }: { label: string; desc?: 
   );
 }
 
-function AgentsTable({ agents, onDetach, busy }: { agents: AgentRow[]; onDetach: (a: AgentRow) => void; busy: boolean }) {
+function AgentsTable({
+  agents,
+  modules,
+  onDetach,
+  onNotice,
+  busy,
+}: {
+  agents: AgentRow[];
+  modules: Record<string, ModuleView>;
+  onDetach: (a: AgentRow) => void;
+  onNotice: (msg: string | null) => void;
+  busy: boolean;
+}) {
   return (
     <div className="atable">
       <div className="atable__head">
@@ -362,7 +400,14 @@ function AgentsTable({ agents, onDetach, busy }: { agents: AgentRow[]; onDetach:
         <span />
       </div>
       {agents.map((a, i) => (
-        <AgentRowView key={`${a.source}/${a.module_id}/${i}`} a={a} busy={busy} onDetach={() => onDetach(a)} />
+        <AgentRowView
+          key={`${a.source}/${a.module_id}/${i}`}
+          a={a}
+          live={modules[a.module_id as string]}
+          busy={busy}
+          onDetach={() => onDetach(a)}
+          onNotice={onNotice}
+        />
       ))}
     </div>
   );
@@ -370,37 +415,137 @@ function AgentsTable({ agents, onDetach, busy }: { agents: AgentRow[]; onDetach:
 
 const STATE_TEXT: Record<string, string> = { Ok: 'отвечает', Slow: 'медленно', Down: 'не отвечает', Unsupported: 'нет агента' };
 
-function AgentRowView({ a, onDetach, busy }: { a: AgentRow; onDetach: () => void; busy: boolean }) {
+function AgentRowView({
+  a,
+  live,
+  onDetach,
+  onNotice,
+  busy,
+}: {
+  a: AgentRow;
+  live?: ModuleView;
+  onDetach: () => void;
+  onNotice: (msg: string | null) => void;
+  busy: boolean;
+}) {
   const [token, setToken] = useState('');
-  const lintCount = a.contract_lints.reduce((s, l) => s + l.count, 0) + a.manifest_lints.reduce((s, l) => s + l.count, 0);
+  const [tokSaved, setTokSaved] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  const liveTr = live?.transport;
+  const contractLints = liveTr?.lints?.length ? liveTr.lints : a.contract_lints;
+  const manifestLints = a.manifest_lints;
+  const compat = liveTr?.compat ?? a.compat;
+  const state = (liveTr?.state ?? a.state) as string;
+  const lintCount = contractLints.reduce((s, l) => s + l.count, 0) + manifestLints.reduce((s, l) => s + l.count, 0);
   const planned = a.kind === 'none' && !a.manifest_error;
-  const color = a.manifest_error ? 'var(--err)' : planned ? 'var(--text-4)' : STATE_COLOR[a.state as string] ?? 'var(--idle)';
+  const color = a.manifest_error ? 'var(--err)' : planned ? 'var(--text-4)' : STATE_COLOR[state] ?? 'var(--idle)';
+
+  const saveToken = () => {
+    onNotice(null);
+    agentTokenSet(a.module_id as string, token)
+      .then(() => {
+        setToken('');
+        setTokSaved(true);
+        window.setTimeout(() => setTokSaved(false), 2000);
+      })
+      .catch((e) => onNotice((e as { text?: string })?.text ?? `Не удалось сохранить токен для ${a.name}`));
+  };
+  const removeToken = () => {
+    onNotice(null);
+    agentTokenDelete(a.module_id as string).catch((e) =>
+      onNotice((e as { text?: string })?.text ?? `Не удалось удалить токен для ${a.name}`),
+    );
+  };
+
   return (
-    <div className={cx('atable__row', a.manifest_error && 'atable__row--err')}>
-      <span className="atable__name">{a.name}</span>
-      <span className="atable__via">{a.kind}</span>
-      <span className="mono atable__addr">{a.address}</span>
-      <span className="atable__state" style={{ color }}>
-        <span className="atable__dot" style={{ background: color }} />
-        <span className="atable__statetext">
-          {a.manifest_error ?? (planned ? 'не опрашивается' : STATE_TEXT[a.state as string] ?? (a.state as string))}
-        </span>
-      </span>
-      <span className="atable__lints">
-        {a.compat && (a.compat as { kind?: string }).kind === 'Newer' && <span className="badge badge--warn">агент новее</span>}
-        {lintCount > 0 ? `${lintCount} замеч.` : 'замечаний нет'}
-      </span>
-      <span className="atable__acts">
-        {a.needs_token && (
-          <span className="atable__token">
-            <input className="atable__tokin" type="password" placeholder="токен" value={token} onChange={(e) => setToken(e.target.value)} />
-            <button className="linkbtn" onClick={() => { agentTokenSet(a.module_id as string, token).then(() => setToken('')).catch(() => {}); }}>Задать</button>
+    <div className="atable__entry">
+      <div className={cx('atable__row', a.manifest_error && 'atable__row--err')}>
+        <button type="button" className="atable__expand" onClick={() => setOpen((v) => !v)} aria-expanded={open} title="Показать подробности агента и контракта">
+          <span className="atable__caret">{open ? '▾' : '▸'}</span>
+          <span className="atable__name">{a.name}</span>
+        </button>
+        <span className="atable__via">{a.kind}</span>
+        <span className="mono atable__addr" title={a.address}>{a.address}</span>
+        <span className="atable__state" style={{ color }}>
+          <span className="atable__dot" style={{ background: color }} />
+          <span className="atable__statetext" title={a.manifest_error ?? liveTr?.last_error ?? undefined}>
+            {a.manifest_error ?? (planned ? 'не опрашивается' : STATE_TEXT[state] ?? state)}
           </span>
-        )}
-        {!planned && !a.manifest_error && <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>}
-        {a.source && <button className="linkbtn" disabled={busy} onClick={onDetach}
-          aria-label={`Убрать из пульта · ${a.name}`} title={a.source}>Убрать из пульта</button>}
-      </span>
+        </span>
+        <span className="atable__lints">
+          {compat && (compat as { kind?: string }).kind === 'newer' && <span className="badge badge--warn">агент новее</span>}
+          <button type="button" className={cx('linkbtn', lintCount > 0 && 'atable__lints-btn--warn')} onClick={() => setOpen((v) => !v)}>
+            {lintCount > 0 ? `${lintCount} замеч.` : 'замечаний нет'}
+          </button>
+        </span>
+        <span className="atable__acts">
+          {!planned && !a.manifest_error && <button className="linkbtn" onClick={() => moduleRefresh(a.module_id as string)}>Проверить</button>}
+          {a.source && <button className="linkbtn" disabled={busy} onClick={onDetach}
+            aria-label={`Убрать из пульта · ${a.name}`} title={a.source}>Убрать из пульта</button>}
+        </span>
+      </div>
+      {open && (
+        <div className="ainsp">
+          <div className="ainsp__meta">
+            <span>id: <code className="mono">{a.module_id as string}</code></span>
+            {liveTr?.latency_ms != null && <span>ответ: <code className="mono">{liveTr.latency_ms} мс</code></span>}
+            {liveTr?.last_ok && <span>последний ok: <code className="mono">{fmtTime(liveTr.last_ok)}</code></span>}
+            {liveTr && liveTr.restarts > 0 && <span>перезапусков актора: <code className="mono">{liveTr.restarts}</code></span>}
+            {liveTr?.last_error && <span className="ainsp__err">ошибка: {liveTr.last_error}</span>}
+          </div>
+          {a.needs_token && (
+            <div className="ainsp__token">
+              <span className={cx('ainsp__tokstatus', a.token_set ? 'ainsp__tokstatus--ok' : 'ainsp__tokstatus--miss')}>
+                {a.token_set ? 'Токен задан в Credential Manager' : 'Токен не задан (агент требует X-PC-Token)'}
+              </span>
+              <span className="atable__token">
+                <input
+                  className="atable__tokin"
+                  type="password"
+                  placeholder={a.token_set ? 'новый токен' : 'токен'}
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                />
+                <button type="button" className="linkbtn" onClick={saveToken}>{tokSaved ? 'Сохранён ✓' : a.token_set ? 'Заменить' : 'Задать'}</button>
+                {a.token_set && (
+                  <button type="button" className="linkbtn ainsp__del" onClick={removeToken}>Удалить</button>
+                )}
+              </span>
+            </div>
+          )}
+          {(manifestLints.length > 0 || contractLints.length > 0) && (
+            <div className="ainsp__block">
+              <div className="ainsp__title">Замечания контракта и манифеста</div>
+              <ul className="ainsp__lints">
+                {manifestLints.map((l) => (
+                  <li key={`m:${l.code}`}>
+                    <code className="mono ainsp__code">{l.code}</code>
+                    <span className="ainsp__cnt">×{l.count}</span>
+                    <span className="ainsp__desc">{lintDescription(l.code)} (манифест)</span>
+                  </li>
+                ))}
+                {contractLints.map((l) => (
+                  <li key={`c:${l.code}`}>
+                    <code className="mono ainsp__code">{l.code}</code>
+                    <span className="ainsp__cnt">×{l.count}</span>
+                    <span className="ainsp__desc">{lintDescription(l.code)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="ainsp__block">
+            <div className="ainsp__title">Пути</div>
+            <div className="ainsp__paths mono">
+              <div>манифест: {a.source}</div>
+              {a.resolved.map((p, idx) => (
+                <div key={idx}>{p}</div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

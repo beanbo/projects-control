@@ -2,6 +2,7 @@
 import type { AgentRow } from "./AgentRow";
 import type { EncodingView } from "./EncodingView";
 import type { LogLine } from "./LogLine";
+import type { MaintenanceView } from "./MaintenanceView";
 import type { ModuleId } from "./ModuleId";
 import type { ModulePatch } from "./ModulePatch";
 import type { ModuleView } from "./ModuleView";
@@ -12,4 +13,4 @@ import type { Settings } from "./Settings";
 /**
  * Поток в UI без `seq` (его добавляет `ChannelSink`, ADR-5).
  */
-export type CoreMessageBody = { "type": "Snapshot", modules: Array<ModuleView>, agents: Array<AgentRow>, settings: Settings, notices: Array<Notice>, hidden: boolean, pending_intent: PendingIntent | null, } | { "type": "Batch", patches: Array<ModulePatch>, } | { "type": "ModuleAdded", module: ModuleView, } | { "type": "ModuleRemoved", id: ModuleId, } | { "type": "AgentsChanged", agents: Array<AgentRow>, } | { "type": "SettingsChanged", settings: Settings, } | { "type": "FeatureChanged", feature: string, id: ModuleId, } | { "type": "LogAppend", id: ModuleId, file: string, size: number, range: [number, number], rotated: boolean, encoding: EncodingView, lines: Array<LogLine>, } | { "type": "Notice" } & Notice | { "type": "UiIntent", pending: PendingIntent, } | { "type": "VisibilityChanged", hidden: boolean, };
+export type CoreMessageBody = { "type": "Snapshot", modules: Array<ModuleView>, agents: Array<AgentRow>, settings: Settings, notices: Array<Notice>, hidden: boolean, pending_intent: PendingIntent | null, maintenance: MaintenanceView, } | { "type": "Batch", patches: Array<ModulePatch>, } | { "type": "ModuleAdded", module: ModuleView, } | { "type": "ModuleRemoved", id: ModuleId, } | { "type": "AgentsChanged", agents: Array<AgentRow>, } | { "type": "SettingsChanged", settings: Settings, } | { "type": "FeatureChanged", feature: string, id: ModuleId, } | { "type": "LogAppend", id: ModuleId, file: string, size: number, range: [number, number], rotated: boolean, encoding: EncodingView, lines: Array<LogLine>, } | { "type": "Notice" } & Notice | { "type": "UiIntent", pending: PendingIntent, } | { "type": "VisibilityChanged", hidden: boolean, } | { "type": "MaintenanceChanged", maintenance: MaintenanceView, };

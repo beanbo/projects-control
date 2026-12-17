@@ -8,7 +8,7 @@ use reqwest::Client;
 use secrecy::{ExposeSecret, SecretString};
 use serde::de::DeserializeOwned;
 
-use pc_contract::raw::{RawAction, RawData, RawEvent, RawJob, RawLogTail, RawPutResult, RawStatus, RawVar};
+use pc_contract::raw::{RawAction, RawActiveJob, RawData, RawEvent, RawJob, RawLogTail, RawPutResult, RawStatus, RawVar};
 
 use super::{AgentTransport, Cx, ErrKind, TResult, TransportError};
 use crate::pools::MAX_IDLE_PER_HOST;
@@ -185,6 +185,10 @@ impl AgentTransport for HttpTransport {
 
     async fn job(&self, cx: Cx, job: &str) -> TResult<RawJob> {
         self.get_json(&cx, &format!("jobs/{}", utf8_percent_encode(job, SEG))).await
+    }
+
+    async fn jobs(&self, cx: Cx) -> TResult<Vec<RawActiveJob>> {
+        self.get_json(&cx, "jobs").await
     }
 }
 

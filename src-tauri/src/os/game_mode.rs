@@ -14,6 +14,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 
+use crate::commands::modules::CommandError;
 use crate::profile::Identity;
 
 const TARGETS_FILE: &str = "game-mode-targets.json";
@@ -482,17 +483,24 @@ pub fn game_mode_toggle(app: AppHandle, mode: Option<Mode>) {
 
 /// Безопасный предпросмотр целей (только чтение `snapshot`, без изменений системы).
 #[tauri::command]
-pub async fn game_mode_preview(app: AppHandle, mode: Mode) -> Result<Vec<TargetView>, String> {
+pub async fn game_mode_preview(app: AppHandle, mode: Mode) -> Result<Vec<TargetView>, CommandError> {
     let dir = {
-        let st = app.try_state::<GameMode>().ok_or("Игровой режим недоступен.")?;
+        let st = app.try_state::<GameMode>().ok_or_else(|| CommandError {
+            code: "unavailable".into(),
+            text: "Игровой режим недоступен.".into(),
+        })?;
         if st.dev {
-            return Err("Игровой режим доступен только в установленной сборке.".into());
+            return Err(CommandError {
+                code: "unavailable".into(),
+                text: "Игровой режим доступен только в установленной сборке.".into(),
+            });
         }
         st.dir.clone()
     };
     tauri::async_runtime::spawn_blocking(move || match mode {
         Mode::Standard => {
             let targets: Targets = read(&dir.join(TARGETS_FILE))?;
+            validate_standard_targets(&targets)?;
             let running: Running = run_step("snapshot", &targets, None)?;
             Ok(vec![
                 TargetView { name: targets.vm_name, category: "vm", state: if running.vm { "waiting" } else { "originally_off" }, detail: None },
@@ -501,12 +509,14 @@ pub async fn game_mode_preview(app: AppHandle, mode: Mode) -> Result<Vec<TargetV
         }
         Mode::Plus => {
             let config: serde_json::Value = read(&dir.join(PLUS_TARGETS_FILE))?;
+            validate_plus_config(&config)?;
             let snap: PlusSnapshot = run_plus("snapshot", &config, None, false)?;
             Ok(snapshot_to_views(&snap))
         }
     })
     .await
-    .map_err(|e| format!("Предпросмотр прерван: {e}"))?
+    .map_err(|e| CommandError { code: "internal".into(), text: format!("Предпросмотр прерван: {e}") })?
+    .map_err(|text| CommandError { code: "invalid".into(), text })
 }
 
 /// Скрыть итог/ошибку карточки, когда режим уже выключен.
@@ -522,8 +532,11 @@ pub fn game_mode_dismiss(app: AppHandle) {
 
 /// Показать файл настройки игрового режима в проводнике Windows.
 #[tauri::command]
-pub fn game_mode_open_config(app: AppHandle, mode: Mode) -> Result<(), String> {
-    let st = app.try_state::<GameMode>().ok_or("Игровой режим недоступен.")?;
+pub fn game_mode_open_config(app: AppHandle, mode: Mode) -> Result<(), CommandError> {
+    let st = app.try_state::<GameMode>().ok_or_else(|| CommandError {
+        code: "unavailable".into(),
+        text: "Игровой режим недоступен.".into(),
+    })?;
     let file = match mode {
         Mode::Standard => st.dir.join(TARGETS_FILE),
         Mode::Plus => st.dir.join(PLUS_TARGETS_FILE),
@@ -535,7 +548,9 @@ pub fn game_mode_open_config(app: AppHandle, mode: Mode) -> Result<(), String> {
     } else {
         cmd.arg(&target);
     }
-    cmd.spawn().map(|_| ()).map_err(|e| format!("Открыть конфиг: {e}"))
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| CommandError { code: "os".into(), text: format!("Открыть конфиг: {e}") })
 }
 
 fn publish(app: &AppHandle) {
@@ -699,6 +714,202 @@ fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
         .map_err(|e| format!("Сохранение состояния игрового режима: {e}"))
 }
 
+// ─── валидация конфигов игрового режима ──────────────────────────────────────
+
+fn is_valid_task_name(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty() && !t.chars().any(|c| matches!(c, '*' | '?' | '[' | ']' | '\\' | '\r' | '\n'))
+}
+
+fn is_valid_py_module(s: &str) -> bool {
+    let mut chars = s.chars();
+    let Some(first) = chars.next() else { return false };
+    (first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        && !s.ends_with('.')
+        && !s.contains("..")
+}
+
+fn is_valid_http_route(s: &str) -> bool {
+    s.starts_with('/')
+        && !s.starts_with("//")
+        && s.len() > 1
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'_' | b'.' | b'-'))
+}
+
+fn validate_standard_targets(t: &Targets) -> Result<(), String> {
+    if t.vm_name.trim().is_empty() {
+        return Err("В конфиге игрового режима не задано поле vm_name.".into());
+    }
+    if !is_valid_task_name(&t.task_name) {
+        return Err("В конфиге игрового режима некорректное поле task_name.".into());
+    }
+    if t.pause_file.trim().is_empty() || !t.pause_file.trim().ends_with(".pause") {
+        return Err("Поле pause_file должно указывать на файл с расширением .pause.".into());
+    }
+    if !is_valid_py_module(&t.service_module) {
+        return Err("В конфиге игрового режима некорректное поле service_module.".into());
+    }
+    if t.service_port == 0 {
+        return Err("Поле service_port должно быть в диапазоне 1..65535.".into());
+    }
+    if !is_valid_http_route(&t.health_path) || !is_valid_http_route(&t.shutdown_path) {
+        return Err("Поля health_path и shutdown_path должны начинаться с «/» без пробелов.".into());
+    }
+    if let Some(h) = &t.shutdown_header {
+        if h.name.trim().is_empty() || h.name.contains(['\r', '\n', ':']) || h.value.contains(['\r', '\n']) {
+            return Err("Некорректный заголовок shutdown_header в конфиге игрового режима.".into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_plus_config(cfg: &serde_json::Value) -> Result<(), String> {
+    let Some(obj) = cfg.as_object() else {
+        return Err("Конфиг «Игровой режим+» должен быть JSON-объектом.".into());
+    };
+    if let Some(sc) = obj.get("schema") {
+        let Some(n) = sc.as_u64() else {
+            return Err("Поле schema в конфиге «Игровой режим+» должно быть числом (1 или 2).".into());
+        };
+        if n != 1 && n != 2 {
+            return Err(format!("Неподдерживаемая версия схемы конфига «Игровой режим+»: {n}."));
+        }
+    }
+    if let Some(vms) = obj.get("vms").filter(|v| !v.is_null()) {
+        let Some(vo) = vms.as_object() else {
+            return Err("Секция vms в конфиге «Игровой режим+» должна быть объектом.".into());
+        };
+        for key in ["names", "exclude"] {
+            if let Some(arr) = vo.get(key).filter(|v| !v.is_null()) {
+                let Some(items) = arr.as_array() else {
+                    return Err(format!("Поле vms.{key} должно быть массивом строк."));
+                };
+                if items.iter().any(|x| x.as_str().map(|s| s.trim().is_empty()).unwrap_or(true)) {
+                    return Err(format!("Поле vms.{key} должно содержать непустые имена ВМ."));
+                }
+            }
+        }
+        for key in ["stop_timeout_sec", "start_timeout_sec", "ready_timeout_sec"] {
+            if let Some(v) = vo.get(key).filter(|v| !v.is_null()) {
+                let valid = v.as_u64().map(|n| (1..=3600).contains(&n)).unwrap_or(false);
+                if !valid {
+                    return Err(format!("Поле vms.{key} должно быть целым числом от 1 до 3600."));
+                }
+            }
+        }
+    }
+    if let Some(dw) = obj.get("docker_wsl").filter(|v| !v.is_null()) {
+        let Some(dwo) = dw.as_object() else {
+            return Err("Секция docker_wsl в конфиге «Игровой режим+» должна быть объектом.".into());
+        };
+        if let Some(pn) = dwo.get("process_names").filter(|v| !v.is_null()) {
+            let valid = pn.as_array().map(|a| a.iter().all(|x| x.as_str().is_some())).unwrap_or(false);
+            if !valid {
+                return Err("Поле docker_wsl.process_names должно быть массивом строк.".into());
+            }
+        }
+    }
+    if let Some(ps) = obj.get("pause_services").filter(|v| !v.is_null()) {
+        let Some(list) = ps.as_array() else {
+            return Err("Секция pause_services должна быть массивом.".into());
+        };
+        for (i, item) in list.iter().enumerate() {
+            let Some(o) = item.as_object() else {
+                return Err(format!("Элемент pause_services[{i}] должен быть объектом."));
+            };
+            let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let task_name = o.get("task_name").and_then(|v| v.as_str()).unwrap_or("");
+            let pause_file = o.get("pause_file").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let module = o.get("service_module").and_then(|v| v.as_str()).unwrap_or("");
+            let port = o.get("service_port").and_then(|v| v.as_u64()).unwrap_or(0);
+            let health = o.get("health_path").and_then(|v| v.as_str()).unwrap_or("");
+            let shutdown = o.get("shutdown_path").and_then(|v| v.as_str()).unwrap_or("");
+            if label.is_empty() {
+                return Err(format!("В pause_services[{i}] не задано поле label."));
+            }
+            if !is_valid_task_name(task_name) {
+                return Err(format!("В pause_services[{i}] ({label}) некорректное поле task_name."));
+            }
+            if !pause_file.ends_with(".pause") {
+                return Err(format!("В pause_services[{i}] ({label}) pause_file должен оканчиваться на .pause."));
+            }
+            if !is_valid_py_module(module) {
+                return Err(format!("В pause_services[{i}] ({label}) некорректное поле service_module."));
+            }
+            if port == 0 || port > 65535 {
+                return Err(format!("В pause_services[{i}] ({label}) service_port должен быть 1..65535."));
+            }
+            if !is_valid_http_route(health) || !is_valid_http_route(shutdown) {
+                return Err(format!("В pause_services[{i}] ({label}) health_path и shutdown_path должны начинаться с «/»."));
+            }
+        }
+    }
+    if let Some(tasks) = obj.get("scheduled_tasks").filter(|v| !v.is_null()) {
+        let Some(list) = tasks.as_array() else {
+            return Err("Секция scheduled_tasks должна быть массивом.".into());
+        };
+        for (i, item) in list.iter().enumerate() {
+            let Some(o) = item.as_object() else {
+                return Err(format!("Элемент scheduled_tasks[{i}] должен быть объектом."));
+            };
+            let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let tn = o.get("task_name").and_then(|v| v.as_str()).unwrap_or("");
+            if label.is_empty() || !is_valid_task_name(tn) {
+                return Err(format!("В scheduled_tasks[{i}] требуются корректные поля label и task_name."));
+            }
+        }
+    }
+    if let Some(svcs) = obj.get("windows_services").filter(|v| !v.is_null()) {
+        let Some(list) = svcs.as_array() else {
+            return Err("Секция windows_services должна быть массивом.".into());
+        };
+        for (i, item) in list.iter().enumerate() {
+            let Some(o) = item.as_object() else {
+                return Err(format!("Элемент windows_services[{i}] должен быть объектом."));
+            };
+            let name = o.get("name").and_then(|v| v.as_str()).unwrap_or("").trim();
+            let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if name.is_empty() || label.is_empty() {
+                return Err(format!("В windows_services[{i}] требуются непустые поля name и label."));
+            }
+        }
+    }
+    if let Some(apps) = obj.get("apps").filter(|v| !v.is_null()) {
+        let Some(list) = apps.as_array() else {
+            return Err("Секция apps должна быть массивом.".into());
+        };
+        for (i, item) in list.iter().enumerate() {
+            let Some(o) = item.as_object() else {
+                return Err(format!("Элемент apps[{i}] должен быть объектом."));
+            };
+            let label = o.get("label").and_then(|v| v.as_str()).unwrap_or("").trim();
+            if label.is_empty() {
+                return Err(format!("В apps[{i}] не задано поле label."));
+            }
+            let has_procs = o
+                .get("process_names")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().any(|x| x.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false)))
+                .unwrap_or(false);
+            let has_cmd = o
+                .get("cmdline_match")
+                .and_then(|v| v.as_str())
+                .map(|s| !s.trim().is_empty())
+                .unwrap_or(false);
+            let has_extra = o
+                .get("extra_cmdline_matches")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().any(|x| x.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false)))
+                .unwrap_or(false);
+            if !has_procs && !has_cmd && !has_extra {
+                return Err(format!("В apps[{i}] ({label}) нужно указать process_names или cmdline_match."));
+            }
+        }
+    }
+    Ok(())
+}
+
 // ─── логика стандартного режима ──────────────────────────────────────────────
 
 trait TargetControl {
@@ -718,7 +929,8 @@ fn enable(dir: &Path, control: &impl TargetControl) -> Result<(), String> {
         return Err("Сначала восстанови предыдущий сеанс игрового режима.".into());
     }
     let targets_path = dir.join(TARGETS_FILE);
-    let targets = read(&targets_path)?;
+    let targets: Targets = read(&targets_path)?;
+    validate_standard_targets(&targets)?;
     let was_running = control.snapshot(&targets)?;
     let mut session = Session {
         schema: 1,
@@ -823,6 +1035,7 @@ fn enable_plus(dir: &Path, control: &impl PlusControl) -> Result<(), String> {
     }
     let config_path = dir.join(PLUS_TARGETS_FILE);
     let config: serde_json::Value = read(&config_path)?;
+    validate_plus_config(&config)?;
     let snap = control.snapshot(&config)?;
     let mut session = PlusSession {
         schema: 2,
@@ -2110,5 +2323,30 @@ mod tests {
         // При повторе должны подняться ТОЛЬКО VM-B и Docker; службы/задачи/приложения уже восстановлены.
         assert_eq!(*f.calls.borrow(), vec!["restore_vms:VM-B", "restore_docker", "ready_vms"]);
         assert!(!f.session_path().exists());
+    }
+
+    #[test]
+    fn validates_standard_and_plus_configs() {
+        let mut t = Targets {
+            vm_name: "DevVM".into(),
+            task_name: "MySvc".into(),
+            pause_file: r"C:\Temp\svc.pause".into(),
+            service_module: "pkg.server".into(),
+            service_port: 8080,
+            health_path: "/health".into(),
+            shutdown_path: "/shutdown".into(),
+            shutdown_header: None,
+        };
+        assert!(validate_standard_targets(&t).is_ok());
+        t.service_port = 0;
+        assert!(validate_standard_targets(&t).is_err());
+        t.service_port = 8080;
+        t.health_path = "health".into();
+        assert!(validate_standard_targets(&t).is_err());
+
+        assert!(validate_plus_config(&serde_json::json!({"schema": 2, "vms": {"all_running": true, "exclude": ["TestVM"]}})).is_ok());
+        assert!(validate_plus_config(&serde_json::json!({"schema": 99})).is_err());
+        assert!(validate_plus_config(&serde_json::json!({"apps": [{"label": "NoMatcher"}]})).is_err());
+        assert!(validate_plus_config(&serde_json::json!({"pause_services": [{"label": "S", "task_name": "T", "pause_file": "x.txt", "service_module": "a.b", "service_port": 9000, "health_path": "/h", "shutdown_path": "/s"}]})).is_err());
     }
 }

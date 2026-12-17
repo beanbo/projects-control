@@ -90,6 +90,8 @@ pub struct Link {
     pub kind: String, // branch | result | attachment
     pub label: String,
     pub rel: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub attachment_index: Option<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -158,9 +160,12 @@ pub struct TicketsService {
     modules: RwLock<HashMap<ModuleId, TicketsConfig>>,
     settings: RwLock<TicketsSettings>,
     runs: RunsMap,
+    watchers: Mutex<HashMap<ModuleId, tokio_util::sync::CancellationToken>>,
     sink: Arc<SinkHolder>,
     os: Arc<dyn OsPort>,
 }
+
+const VALID_LOCAL_STATES: &[&str] = &["queued", "understanding", "plan", "implementing", "review", "delivered"];
 
 fn now() -> String {
     chrono::Local::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
@@ -168,7 +173,14 @@ fn now() -> String {
 
 impl TicketsService {
     pub fn new(sink: Arc<SinkHolder>, os: Arc<dyn OsPort>, settings: TicketsSettings) -> Arc<TicketsService> {
-        Arc::new(TicketsService { modules: RwLock::new(HashMap::new()), settings: RwLock::new(settings), runs: Arc::new(Mutex::new(HashMap::new())), sink, os })
+        Arc::new(TicketsService {
+            modules: RwLock::new(HashMap::new()),
+            settings: RwLock::new(settings),
+            runs: Arc::new(Mutex::new(HashMap::new())),
+            watchers: Mutex::new(HashMap::new()),
+            sink,
+            os,
+        })
     }
 
     pub fn set_settings(&self, s: TicketsSettings) {
@@ -231,18 +243,24 @@ impl TicketsService {
     fn links(&self, cfg: &TicketsConfig, id: &str, local: &LocalState, ticket: &Ticket) -> Vec<Link> {
         let mut out = Vec::new();
         if !local.branch.is_empty() {
-            out.push(Link { kind: "branch".into(), label: local.branch.clone(), rel: None });
+            out.push(Link { kind: "branch".into(), label: local.branch.clone(), rel: None, attachment_index: None });
         }
         let results = cfg.repo.join(&cfg.results_dir).join(id);
         if let Ok(rd) = std::fs::read_dir(&results) {
             for e in rd.flatten() {
                 if let Some(name) = e.file_name().to_str() {
-                    out.push(Link { kind: "result".into(), label: name.to_string(), rel: Some(format!("{}/{}/{}", cfg.results_dir, id, name)) });
+                    out.push(Link {
+                        kind: "result".into(),
+                        label: name.to_string(),
+                        rel: Some(format!("{}/{}/{}", cfg.results_dir, id, name)),
+                        attachment_index: None,
+                    });
                 }
             }
         }
-        for a in &ticket.attachments {
-            out.push(Link { kind: "attachment".into(), label: a.clone(), rel: None });
+        for (idx, a) in ticket.attachments.iter().enumerate() {
+            let attachment_index = validated_attachment_url(ticket, idx).map(|_| idx);
+            out.push(Link { kind: "attachment".into(), label: a.clone(), rel: None, attachment_index });
         }
         out
     }
@@ -250,6 +268,11 @@ impl TicketsService {
     pub fn set_local(&self, m: &ModuleId, id: &str, patch: serde_json::Value) -> TResult<()> {
         let cfg = self.cfg(m)?;
         self.repo(&cfg)?;
+        if let Some(st) = patch.get("state").and_then(|v| v.as_str()) {
+            if !VALID_LOCAL_STATES.contains(&st) {
+                return Err(TicketError::Invalid(format!("неизвестный локальный статус: {st}")));
+            }
+        }
         let tdir = self.tickets_dir(&cfg).join(safe_id(id)?);
         let mut local = read_json::<LocalState>(&tdir.join("local.json")).unwrap_or_default();
         let mut v = serde_json::to_value(&local).unwrap();
@@ -361,20 +384,27 @@ impl TicketsService {
             let mut runs = self.runs.lock().unwrap();
             runs.insert((m.as_str().to_string(), id.to_string()), Run { state: "running".into(), output_tail: String::new(), cancel: cancel.clone() });
         }
-        self.append_run(m, id, RunEntry { ts: now(), mode: "cli".into(), label: label.into(), note: format!("claude -p ({mode})"), matched_process: None, state: Some("running".into()) })?;
+        let run_ts = now();
+        self.append_run(
+            m,
+            id,
+            RunEntry { ts: run_ts.clone(), mode: "cli".into(), label: label.into(), note: format!("claude -p ({mode})"), matched_process: None, state: Some("running".into()) },
+        )?;
 
         let key = (m.as_str().to_string(), id.to_string());
         let repo = cfg.repo.clone();
+        let tdir = self.tickets_dir(&cfg).join(safe_id(id)?);
         let sink = self.sink.clone();
         let mid = m.clone();
         let svc_runs = self.runs.clone();
         let mode = mode.to_string();
-        // Spawn: пишет промпт в stdin, читает хвост, обновляет состояние.
+        // Spawn: пишет промпт в stdin, параллельно читает stdout+stderr (без дедлока), обновляет local.json.
         tokio::spawn(async move {
-            let state = spawn_claude(&exe, &repo, &mode, &prompt, cancel, &svc_runs, &key).await;
+            let (state, note) = spawn_claude(&exe, &repo, &mode, &prompt, cancel, &svc_runs, &key).await;
             if let Some(r) = svc_runs.lock().unwrap().get_mut(&key) {
-                r.state = state;
+                r.state = state.clone();
             }
+            finish_run(&tdir, &run_ts, &state, &note);
             sink.send(CoreMessageBody::FeatureChanged { feature: "tickets".into(), id: mid });
         });
         Ok(RunRef { id: id.into(), state: "running".into() })
@@ -399,6 +429,20 @@ impl TicketsService {
         }
         self.os.shell_open(&canon.display().to_string()).map_err(TicketError::Io)
     }
+
+    /// Открыть вложение тикета в браузере (приложение B: строго `http(s)` и хост источника).
+    pub fn open_attachment(&self, m: &ModuleId, id: &str, index: usize) -> TResult<()> {
+        let full = self.get(m, id)?;
+        let url = validated_attachment_url(&full.ticket, index)
+            .ok_or_else(|| TicketError::Invalid("ссылка вложения недоступна или не совпадает с хостом источника".into()))?;
+        self.os.shell_open(&url).map_err(TicketError::Io)
+    }
+
+    fn stop_watcher(&self, id: &ModuleId) {
+        if let Some(tok) = self.watchers.lock().unwrap().remove(id) {
+            tok.cancel();
+        }
+    }
 }
 
 impl FeatureHook for TicketsService {
@@ -413,11 +457,46 @@ impl FeatureHook for TicketsService {
             }
             None => {
                 map.remove(id);
+                drop(map);
+                self.stop_watcher(id);
             }
         }
     }
-    fn on_view_changed(&self, _id: &ModuleId, _tab: &str, _open: bool) {
-        // Периодическое сканирование при открытой вкладке — по запросу команд (get/list).
+    fn on_view_changed(&self, id: &ModuleId, tab: &str, open: bool) {
+        self.stop_watcher(id);
+        if !open || tab != "tickets" {
+            return;
+        }
+        let Ok(cfg) = self.cfg(id) else { return };
+        let Ok(rt) = tokio::runtime::Handle::try_current() else { return };
+        let token = tokio_util::sync::CancellationToken::new();
+        self.watchers.lock().unwrap().insert(id.clone(), token.clone());
+        let sink = self.sink.clone();
+        let mid = id.clone();
+        rt.spawn(async move {
+            let mut prev = tokio::task::spawn_blocking({
+                let c = cfg.clone();
+                move || dir_fingerprint(&c)
+            })
+            .await
+            .ok();
+            let mut tick = tokio::time::interval(std::time::Duration::from_secs(10));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            tick.tick().await;
+            loop {
+                tokio::select! {
+                    _ = token.cancelled() => break,
+                    _ = tick.tick() => {
+                        let c = cfg.clone();
+                        let next = tokio::task::spawn_blocking(move || dir_fingerprint(&c)).await.ok();
+                        if next != prev {
+                            prev = next;
+                            sink.send(CoreMessageBody::FeatureChanged { feature: "tickets".into(), id: mid.clone() });
+                        }
+                    }
+                }
+            }
+        });
     }
 }
 
@@ -471,6 +550,99 @@ fn resolve_claude(cli: &str) -> Option<PathBuf> {
     candidates.first().map(PathBuf::from)
 }
 
+/// Обновить статус и заметку завершённого CLI-запуска в `local.json`.
+fn finish_run(tdir: &Path, run_ts: &str, final_state: &str, final_note: &str) {
+    let path = tdir.join("local.json");
+    let Ok(mut local) = read_json::<LocalState>(&path) else { return };
+    if let Some(entry) = local.runs.iter_mut().rev().find(|r| r.mode == "cli" && r.ts == run_ts) {
+        entry.state = Some(final_state.to_string());
+        if !final_note.is_empty() {
+            entry.note = final_note.to_string();
+        }
+        let _ = write_json(&path, &local);
+    }
+}
+
+/// Проверка URL вложения: только `http(s)` и точное совпадение хоста с `source_host`.
+fn validated_attachment_url(ticket: &Ticket, index: usize) -> Option<String> {
+    let expected = ticket.source_host.as_deref()?.to_ascii_lowercase();
+    let url = ticket.attachment_urls.get(index)?.as_deref()?;
+    let host = mantis::url_host(url)?;
+    if host == expected {
+        Some(url.to_string())
+    } else {
+        None
+    }
+}
+
+/// Лёгкий отпечаток каталогов тикетов, результатов и `pc-prompts.json` для автообновления раз в 10 с.
+fn dir_fingerprint(cfg: &TicketsConfig) -> Vec<(String, u64, u128)> {
+    let mut out = Vec::new();
+    let mut inspect_file = |tag: String, path: &Path| {
+        if let Ok(md) = std::fs::metadata(path) {
+            let mtime = md
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            out.push((tag, md.len(), mtime));
+        }
+    };
+    inspect_file("prompts".into(), &cfg.repo.join(&cfg.prompts));
+    for (prefix, root) in [("t", cfg.repo.join(&cfg.dir)), ("r", cfg.repo.join(&cfg.results_dir))] {
+        let Ok(rd) = std::fs::read_dir(&root) else { continue };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if p.is_dir() {
+                if let Ok(sub) = std::fs::read_dir(&p) {
+                    for s in sub.flatten() {
+                        inspect_file(format!("{prefix}/{name}/{}", s.file_name().to_string_lossy()), &s.path());
+                    }
+                }
+            } else {
+                inspect_file(format!("{prefix}/{name}"), &p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+async fn drain_stream<R: tokio::io::AsyncRead + Unpin>(
+    mut stream: Option<R>,
+    runs: &Arc<Mutex<HashMap<(String, String), Run>>>,
+    key: &(String, String),
+    prefix: &str,
+) {
+    use tokio::io::AsyncReadExt;
+    let Some(reader) = stream.as_mut() else { return };
+    let mut chunk = [0u8; 4096];
+    let mut tagged = false;
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                let text = String::from_utf8_lossy(&chunk[..n]);
+                if let Some(r) = runs.lock().unwrap().get_mut(key) {
+                    if !prefix.is_empty() && !tagged {
+                        if !r.output_tail.is_empty() && !r.output_tail.ends_with('\n') {
+                            r.output_tail.push('\n');
+                        }
+                        r.output_tail.push_str(prefix);
+                        tagged = true;
+                    }
+                    r.output_tail.push_str(&text);
+                    if r.output_tail.len() > 8192 {
+                        r.output_tail = tail_str(&r.output_tail, 8192);
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn spawn_claude(
     exe: &Path,
     repo: &Path,
@@ -479,8 +651,7 @@ async fn spawn_claude(
     cancel: tokio_util::sync::CancellationToken,
     runs: &Arc<Mutex<HashMap<(String, String), Run>>>,
     key: &(String, String),
-) -> String {
-    use tokio::io::AsyncWriteExt;
+) -> (String, String) {
     let is_cmd = exe.extension().map(|e| e.eq_ignore_ascii_case("cmd")).unwrap_or(false);
     let mut cmd = if is_cmd {
         let mut c = tokio::process::Command::new("cmd.exe");
@@ -496,44 +667,57 @@ async fn spawn_claude(
         .arg("text")
         .arg("--max-turns")
         .arg("30")
-        .current_dir(repo)
-        .stdin(std::process::Stdio::piped())
+        .current_dir(repo);
+    run_child_streaming(cmd, prompt, cancel, runs, key, mode).await
+}
+
+/// Запустить дочерний процесс, записать `prompt` в stdin и параллельно вычитать stdout+stderr
+/// без риска блокировки на буфере пайпа.
+async fn run_child_streaming(
+    mut cmd: tokio::process::Command,
+    prompt: &str,
+    cancel: tokio_util::sync::CancellationToken,
+    runs: &Arc<Mutex<HashMap<(String, String), Run>>>,
+    key: &(String, String),
+    mode: &str,
+) -> (String, String) {
+    use tokio::io::AsyncWriteExt;
+    cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW (tokio Command)
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return format!("failed: {e}"),
+        Err(e) => return ("failed".into(), format!("ошибка запуска: {e}")),
     };
     if let Some(mut stdin) = child.stdin.take() {
         let _ = stdin.write_all(prompt.as_bytes()).await;
         let _ = stdin.shutdown().await;
     }
-    let mut out = child.stdout.take();
-    let read_out = async {
-        use tokio::io::AsyncReadExt;
-        let mut buf = Vec::new();
-        if let Some(o) = out.as_mut() {
-            let _ = o.read_to_end(&mut buf).await;
-        }
-        buf
+    let out = child.stdout.take();
+    let err = child.stderr.take();
+    let drain_both = async {
+        tokio::join!(
+            drain_stream(out, runs, key, ""),
+            drain_stream(err, runs, key, "[stderr] "),
+        );
     };
     let status = tokio::select! {
         _ = cancel.cancelled() => {
             let _ = child.kill().await;
-            return "killed".into();
+            let _ = child.wait().await;
+            return ("killed".into(), format!("claude -p ({mode}) · отменено"));
         }
-        buf = read_out => {
-            let tail = tail_str(&String::from_utf8_lossy(&buf), 8192);
-            if let Some(r) = runs.lock().unwrap().get_mut(key) { r.output_tail = tail; }
-            child.wait().await
-        }
+        _ = drain_both => child.wait().await,
     };
     match status {
-        Ok(s) if s.success() => "done".into(),
-        Ok(_) => "failed".into(),
-        Err(e) => format!("failed: {e}"),
+        Ok(s) if s.success() => ("done".into(), format!("claude -p ({mode}) · завершено")),
+        Ok(s) => {
+            let code = s.code().map(|c| format!("код {c}")).unwrap_or_else(|| "ошибка".into());
+            ("failed".into(), format!("claude -p ({mode}) · {code}"))
+        }
+        Err(e) => ("failed".into(), format!("claude -p ({mode}) · {e}")),
     }
 }
 
@@ -557,6 +741,7 @@ mod acceptance {
     struct FakeOs {
         clip: Mutex<Vec<String>>,
         focus: Mutex<Vec<String>>,
+        opened: Mutex<Vec<String>>,
     }
     impl OsPort for FakeOs {
         fn clipboard(&self, text: &str) -> Result<(), String> {
@@ -566,6 +751,10 @@ mod acceptance {
         fn focus_window(&self, spec: FocusSpec) -> FocusResult {
             self.focus.lock().unwrap().push(spec.process.clone());
             FocusResult { focused: true, launched: false, matched_process: Some("claude.exe".into()) }
+        }
+        fn shell_open(&self, target: &str) -> Result<(), String> {
+            self.opened.lock().unwrap().push(target.to_string());
+            Ok(())
         }
     }
 
@@ -646,5 +835,100 @@ mod acceptance {
         let b = prompts::make_nonce();
         assert_ne!(a, b);
         assert_ne!(a, "preview0");
+    }
+
+    #[test]
+    fn open_attachment_validates_host_and_scheme() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let os = Arc::new(FakeOs::default());
+        let svc = TicketsService::new(SinkHolder::new(), os.clone(), TicketsSettings::default());
+        let mid = ModuleId::new("infobrain");
+        svc.on_module_changed(&mid, Some(Arc::new(manifest_for(repo))));
+
+        let html = r#"<html><body><table>
+          <tr><td class="category">Summary</td><td>Attachment check</td></tr>
+          </table>
+          <a href="https://mantis.example.com/file_download.php?file_id=1">good.png</a>
+          <a href="https://evil.example.com/file_download.php?file_id=2">foreign.png</a>
+          <a href="https://evil@mantis.example.com/file_download.php?file_id=3">spoof.png</a>
+          </body></html>"#;
+        svc.import_html(&mid, HtmlSource::Text(html.into()), "T-42").unwrap();
+
+        let full = svc.get(&mid, "T-42").unwrap();
+        assert_eq!(full.ticket.source_host.as_deref(), Some("mantis.example.com"));
+        // Только первый файл проходит проверку хоста и схемы.
+        let att_links: Vec<&Link> = full.links.iter().filter(|l| l.kind == "attachment").collect();
+        assert_eq!(att_links.len(), 3);
+        assert_eq!(att_links[0].attachment_index, Some(0));
+        assert_eq!(att_links[1].attachment_index, None);
+        assert_eq!(att_links[2].attachment_index, None);
+
+        svc.open_attachment(&mid, "T-42", 0).expect("валидное вложение открывается");
+        assert_eq!(os.opened.lock().unwrap().as_slice(), &["https://mantis.example.com/file_download.php?file_id=1".to_string()]);
+        assert!(svc.open_attachment(&mid, "T-42", 1).is_err(), "чужой хост отклонён");
+        assert!(svc.open_attachment(&mid, "T-42", 2).is_err(), "userinfo-подмена отклонена");
+    }
+
+    #[test]
+    fn set_local_validates_state_and_persists_branch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path();
+        let tdir = repo.join("tickets").join("T-7");
+        std::fs::create_dir_all(&tdir).unwrap();
+        std::fs::write(tdir.join("ticket.json"), r#"{"id":"T-7","summary":"Test","status":"new","handler":"","reporter":"","category":"","priority":"","severity":"","submitted":"","updated":"","description":""}"#).unwrap();
+
+        let svc = TicketsService::new(SinkHolder::new(), Arc::new(FakeOs::default()), TicketsSettings::default());
+        let mid = ModuleId::new("infobrain");
+        svc.on_module_changed(&mid, Some(Arc::new(manifest_for(repo))));
+
+        assert!(svc.set_local(&mid, "T-7", serde_json::json!({ "state": "invalid_stage" })).is_err());
+        svc.set_local(&mid, "T-7", serde_json::json!({ "state": "plan", "branch": "fix/t-7" })).unwrap();
+        let full = svc.get(&mid, "T-7").unwrap();
+        assert_eq!(full.local.state, "plan");
+        assert_eq!(full.local.branch, "fix/t-7");
+    }
+
+    #[tokio::test]
+    async fn streaming_drains_large_stderr_without_deadlock_and_updates_local() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tdir = tmp.path().join("T-99");
+        std::fs::create_dir_all(&tdir).unwrap();
+        let ts = "2026-12-16T21:00:00+03:00";
+        write_json(
+            &tdir.join("local.json"),
+            &LocalState {
+                state: "queued".into(),
+                branch: String::new(),
+                runs: vec![RunEntry { ts: ts.into(), mode: "cli".into(), label: "test".into(), note: "running".into(), matched_process: None, state: Some("running".into()) }],
+            },
+        )
+        .unwrap();
+
+        let runs: RunsMap = Arc::new(Mutex::new(HashMap::new()));
+        let key = ("m".to_string(), "T-99".to_string());
+        let cancel = tokio_util::sync::CancellationToken::new();
+        runs.lock().unwrap().insert(key.clone(), Run { state: "running".into(), output_tail: String::new(), cancel: cancel.clone() });
+
+        // Пишем > 32 КБ в stderr и строку в stdout — без чтения stderr буфер пайпа Windows (4 КБ) заблокировался бы.
+        let mut cmd = tokio::process::Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-Command",
+            "$chunk = 'E' * 2048; 1..20 | ForEach-Object { [Console]::Error.WriteLine($chunk) }; [Console]::Out.WriteLine('ok-out')",
+        ]);
+        let (state, note) = tokio::time::timeout(std::time::Duration::from_secs(15), run_child_streaming(cmd, "hi", cancel, &runs, &key, "plan"))
+            .await
+            .expect("дочерний процесс не должен зависать на буфере stderr");
+        assert_eq!(state, "done");
+        assert!(note.contains("завершено"));
+        let tail = runs.lock().unwrap().get(&key).unwrap().output_tail.clone();
+        assert!(tail.chars().count() <= 8192, "хвост ограничен 8192 символами");
+        assert!(tail.contains("EEE") || tail.contains("ok-out"));
+
+        finish_run(&tdir, ts, &state, &note);
+        let local: LocalState = read_json(&tdir.join("local.json")).unwrap();
+        assert_eq!(local.runs[0].state.as_deref(), Some("done"));
+        assert!(local.runs[0].note.contains("завершено"));
     }
 }

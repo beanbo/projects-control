@@ -3,7 +3,7 @@ members = ["crates/*", "."]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.0"
+version = "1.0.0"
 edition = "2021"
 authors = ["kalen"]
 
@@ -75,6 +75,7 @@ ts-export = ["pc-contract/ts-export", "pc-tail/ts-export", "pc-core/ts-export"]
 
 [dev-dependencies]
 tempfile.workspace = true
+regex.workspace = true
 
 [profile.release]
 codegen-units = 1

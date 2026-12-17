@@ -30,6 +30,26 @@ pub async fn log_tail(state: State<'_, AppState>, module_id: String, file: Strin
     Ok(state.core.handle.clone().log_tail(ModuleId::new(module_id), file, before).await?)
 }
 
+/// Открыть локальный файл лога в проводнике Windows (`explorer.exe /select`).
+#[tauri::command]
+pub async fn log_open_in_explorer(state: State<'_, AppState>, module_id: String, file: String) -> R<()> {
+    let path = state.core.handle.clone().log_path(ModuleId::new(module_id), file).await?;
+    let mut cmd = std::process::Command::new("explorer.exe");
+    if path.is_file() {
+        cmd.arg(format!("/select,{}", path.display()));
+    } else if let Some(parent) = path.parent().filter(|p| p.is_dir()) {
+        cmd.arg(parent);
+    } else {
+        return Err(CommandError {
+            code: "not_found".into(),
+            text: format!("файл лога не найден: {}", path.display()),
+        });
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| CommandError { code: "os".into(), text: format!("не удалось открыть проводник: {e}") })
+}
+
 #[tauri::command]
 pub async fn action_run(state: State<'_, AppState>, module_id: String, action_id: String, confirmed: bool) -> R<JobRef> {
     Ok(state.core.handle.clone().run_action(ModuleId::new(module_id), action_id, confirmed).await?)
@@ -38,6 +58,11 @@ pub async fn action_run(state: State<'_, AppState>, module_id: String, action_id
 #[tauri::command]
 pub async fn edits_apply_restart(state: State<'_, AppState>, module_id: String, confirmed: bool) -> R<JobRef> {
     Ok(state.core.handle.clone().apply_restart(ModuleId::new(module_id), confirmed).await?)
+}
+
+#[tauri::command]
+pub async fn edits_apply_reload(state: State<'_, AppState>, module_id: String, confirmed: bool) -> R<JobRef> {
+    Ok(state.core.handle.clone().apply_reload(ModuleId::new(module_id), confirmed).await?)
 }
 
 #[tauri::command]

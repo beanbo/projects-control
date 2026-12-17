@@ -37,7 +37,7 @@ pub fn get_token(module_id: &str) -> Result<SecretString, TokenError> {
 
 /// Декодирование сырого blob: UTF-16LE (чётная длина, валидный) → иначе UTF-8 → иначе `None`.
 pub fn decode_blob(bytes: &[u8]) -> Option<String> {
-    if bytes.len() % 2 == 0 && !bytes.is_empty() {
+    if bytes.len().is_multiple_of(2) && !bytes.is_empty() {
         let u16s: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         if let Ok(s) = String::from_utf16(&u16s) {
             if !s.chars().any(|c| c == '\u{FFFD}' || (c as u32) < 0x20) {

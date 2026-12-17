@@ -22,6 +22,8 @@ pub struct Ticket {
     #[serde(default)]
     pub attachments: Vec<String>,
     #[serde(default)]
+    pub attachment_urls: Vec<Option<String>>,
+    #[serde(default)]
     pub source_host: Option<String>,
 }
 
@@ -98,26 +100,29 @@ pub fn parse(html: &str, id_hint: &str) -> Ticket {
         }
     }
 
-    // вложения: ссылки file_download.php; отбрасываем не-http(s).
+    // вложения: ссылки file_download.php; отбрасываем не-http(s) и адреса с userinfo.
     let mut host: Option<String> = None;
     if let Ok(a) = Selector::parse("a") {
         for link in doc.select(&a) {
             let Some(href) = link.value().attr("href") else { continue };
             if href.contains("file_download.php") {
-                if href.starts_with("http://") || href.starts_with("https://") {
-                    t.attachments.push(text_of(link));
+                if let Some(h) = url_host(href) {
+                    let name = text_of(link);
+                    t.attachments.push(if name.is_empty() { href.to_string() } else { name });
+                    t.attachment_urls.push(Some(href.to_string()));
                     if host.is_none() {
-                        host = host_of(href);
+                        host = Some(h);
                     }
                 } else {
-                    // не-http(s) — оставить только текст (lint на стороне службы)
+                    // не-http(s) или некорректный URL — оставить только текст без ссылки
                     let txt = text_of(link);
                     if !txt.is_empty() {
                         t.attachments.push(txt);
+                        t.attachment_urls.push(None);
                     }
                 }
-            } else if host.is_none() && (href.starts_with("http://") || href.starts_with("https://")) && href.contains("view.php") {
-                host = host_of(href);
+            } else if host.is_none() && href.contains("view.php") {
+                host = url_host(href);
             }
         }
     }
@@ -125,9 +130,17 @@ pub fn parse(html: &str, id_hint: &str) -> Ticket {
     t
 }
 
-fn host_of(url: &str) -> Option<String> {
+/// Строгий разбор хоста для `http(s)` URL: отклоняет не-http(s), `userinfo` (`@`) и управляющие символы.
+pub fn url_host(url: &str) -> Option<String> {
+    if url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
     let rest = url.strip_prefix("http://").or_else(|| url.strip_prefix("https://"))?;
-    Some(rest.split('/').next().unwrap_or("").to_string()).filter(|h| !h.is_empty())
+    let authority = rest.split(&['/', '?', '#'][..]).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some(authority.to_ascii_lowercase())
 }
 
 #[cfg(test)]

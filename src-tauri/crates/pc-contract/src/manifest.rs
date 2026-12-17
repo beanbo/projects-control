@@ -20,11 +20,6 @@ pub enum Transport {
         /// `"token"` → отправлять `X-PC-Token` (C20).
         auth: Option<String>,
     },
-    File {
-        /// Каталог агента после `env::expand`; `None` → умолчание ядра (`%LOCALAPPDATA%\ProjectsControl\agents\<id>`).
-        dir: Option<PathBuf>,
-        agent_account: Option<String>,
-    },
     /// Агента ещё нет: модуль объявлен в планах (`planned: true`), опрашивать нечего.
     None,
 }
@@ -33,7 +28,6 @@ impl Transport {
     pub fn kind(&self) -> &'static str {
         match self {
             Transport::Http { .. } => "http",
-            Transport::File { .. } => "file",
             Transport::None => "none",
         }
     }
@@ -212,19 +206,8 @@ pub fn parse(text: &str) -> Result<(Manifest, Vec<Lint>), ManifestParseError> {
                 }
             },
             "file" => {
-                let dir = t.get("dir").and_then(|v| v.as_str()).map(|s| expand_env(s.trim())).filter(|s| !s.is_empty());
-                let dir = match dir {
-                    Some(d) => {
-                        let p = PathBuf::from(&d);
-                        if !p.is_absolute() || has_parent_dir(&p) {
-                            fatal.push(format!("transport.dir: путь должен быть абсолютным без `..`: {d}"));
-                        }
-                        Some(p)
-                    }
-                    None => None,
-                };
-                let agent_account = t.get("agent_account").and_then(|v| v.as_str()).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-                Some(Transport::File { dir, agent_account })
+                fatal.push("transport.kind: файловый транспорт не поддерживается в v1.0, используйте http на loopback".into());
+                None
             }
             "none" => Some(Transport::None),
             other => {
@@ -436,5 +419,16 @@ mod tests {
         let (m3, _) = parse(r#"{"id":"todo4","name":"Рабочий","type":"x","transport":{"kind":"http","url":"http://127.0.0.1:9000"}}"#).unwrap();
         assert!(!m3.planned);
         assert_eq!(m3.transport.kind(), "http");
+    }
+
+    #[test]
+    fn file_transport_rejected_in_v1() {
+        let err = parse(r#"{"id":"f1","name":"File","type":"x","transport":{"kind":"file","dir":"C:\\tmp\\a"}}"#).unwrap_err();
+        match err {
+            ManifestParseError::Invalid(msgs) => {
+                assert!(msgs.iter().any(|m| m.contains("loopback") && m.contains("v1.0")), "unexpected error: {msgs:?}");
+            }
+            other => panic!("expected Invalid, got {other:?}"),
+        }
     }
 }

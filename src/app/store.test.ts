@@ -72,4 +72,36 @@ describe('applyCoreMessage', () => {
     expect(s.order).not.toContain('parking');
     expect(s.order.length).toBe(7);
   });
+
+  it('MaintenanceChanged обновляет состояние паузы, Notice дедуплицируется и скрывается', () => {
+    useStore.getState().applyCoreMessage(snap());
+    expect(useStore.getState().maintenance).toEqual({ active: false, until_ms: null });
+    useStore.getState().applyCoreMessage({
+      type: 'MaintenanceChanged',
+      seq: 2,
+      maintenance: { active: true, until_ms: null },
+    } as CoreMessage);
+    expect(useStore.getState().maintenance.active).toBe(true);
+    useStore.getState().applyCoreMessage({
+      type: 'Notice',
+      seq: 3,
+      key: 'settings_reloaded',
+      args: {},
+      level: 'Info',
+      text: 'настройки перечитаны',
+      sticky: false,
+    } as CoreMessage);
+    useStore.getState().applyCoreMessage({
+      type: 'Notice',
+      seq: 4,
+      key: 'settings_reloaded',
+      args: {},
+      level: 'Info',
+      text: 'настройки перечитаны',
+      sticky: false,
+    } as CoreMessage);
+    expect(useStore.getState().notices).toHaveLength(1);
+    useStore.getState().dismissNotice(0);
+    expect(useStore.getState().notices).toHaveLength(0);
+  });
 });

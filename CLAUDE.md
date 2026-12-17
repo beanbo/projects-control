@@ -7,10 +7,12 @@ Docs, comments, UI strings and commit messages are in Russian.
 ## Commands (from `package.json` scripts, root; Rust from `src-tauri/Cargo.toml` workspace)
 | What | Command | Notes |
 |---|---|---|
-| TS tests | `npm test` | vitest run; 12 tests, ~6 s. Verified 2026-10-11 |
-| Typecheck | `npm run typecheck` | `tsc --noEmit`, ~3 s. Verified. The only static check: no eslint/prettier/rustfmt/clippy config, no CI |
-| Rust tests | `cd src-tauri && cargo test --workspace` | pure, no OS side effects; ~32 s warm (cold build: minutes). Verified, all green |
-| Integration | `npm run mock`, then `cargo test -p pc-core --features integration --test mock -- --test-threads=1` | needs the mock on 127.0.0.1:8180 (`docs/acceptance.md`). Not run |
+| TS tests | `npm test` | vitest run; 27 tests (8 files), < 1 s |
+| Typecheck | `npm run typecheck` | `tsc --noEmit`, ~2 s |
+| Rust clippy | `cd src-tauri && cargo clippy --workspace --all-targets -- -D warnings` | zero warnings enforced in `.github/workflows/ci.yml`; `src-tauri/rustfmt.toml` |
+| Rust tests | `cd src-tauri && cargo test --workspace` | pure, no OS side effects (130+ tests incl. 3 invariants); ~25 s warm |
+| Integration | `npm run mock`, then `cargo test -p pc-core --features integration --test mock -- --test-threads=1` | 8 acceptance/integration tests against mock on 127.0.0.1:8180; also run in CI |
+| Dev smoke | `powershell -NoProfile -ExecutionPolicy Bypass -File tools/smoke-dev.ps1` | launches release exe strictly in `PC_PROFILE=dev --autostart`, checks 0 WebView2 procs |
 | UI only | `npm run dev` | Vite :1420 (strictPort). In a plain browser it renders `tests/fixtures/snapshot.json` |
 | Dev app | `npm run seed:dev`, `npm run mock`, `npm run tauri:dev` | dev profile, uses `tauri.dev.conf.json`. seed writes `%APPDATA%\ProjectsControl-dev\settings.json` with the `handoff/examples` manifests; skips if it exists |
 | IPC types | `npm run gen:ipc` | `tools/gen-ipc.mjs`: deletes and regenerates `src/bridge/ipc/` + `src/bridge/ipc-types.ts` from ts-rs (feature `ts-export`), then tsc. Run it after changing any exported Rust type; never hand-edit the output |
@@ -43,7 +45,9 @@ Other flags: `--autostart` (start hidden if minimize-to-tray), `--toast-activate
   - The manifest `tickets` block names `repo`, `dir`, `results_dir` and `prompts`. Tickets live in the project repo: `<dir>/<id>/ticket.json` + `local.json`, with prompt presets in `pc-prompts.json`. Mantis HTML import is `mantis.rs`.
   - GUI handoff: the prompt goes to the clipboard and the Claude Desktop window is focused or launched.
   - CLI handoff: `claude -p --permission-mode plan|acceptEdits --output-format text --max-turns 30`, with cwd = the repo. The prompt goes in on stdin, with ticket text wrapped in nonce tags. `claude` comes from `features.tickets.claude_cli`, else `where.exe claude`.
-  - Run state and the 8 KB output tail live only in memory. stderr is piped but never read.
+  - Both `stdout` and `stderr` are drained concurrently into an 8 KB tail (no pipe deadlock); final run status/note is persisted into `local.json`. Open tickets tab watches the tickets directory fingerprint every 10 s.
+- Transports (v1.0): HTTP loopback (`127.0.0.1`/`localhost`/`[::1]`) is the only active transport (`none` for `planned: true`). File transport stubs were removed before v1.0 (ADR-32). Active jobs are recovered on startup via `GET /jobs` (C13).
+- Variable edits: `edits_apply_reload` runs `reload` (fallback `restart`), `edits_apply_restart` runs `restart`, and `edits_discard` rolls back non-secrets via `PUT prev` (keeping the mark on error).
 
 ## Invariants and gotchas
 - **No project knowledge in production code.** That means no module id, port, path or skill name in `src/**`, `src-tauri/src/**` or `crates/*/src/**`. `src-tauri/tests/invariants.rs` greps for the ids in `tests/fixtures/manifests/examples/`. Project data lives only in `tests/fixtures/` and `handoff/examples/`.
@@ -53,7 +57,8 @@ Other flags: `--autostart` (start hidden if minimize-to-tray), `--toast-activate
   - all state files go through `Repository`;
   - tile order lives only in `src/features/modules/order.ts`;
   - no `href`/`src` in the UI may come from external data.
-- Contract: `integration/CONTRACT.md` supersedes `handoff/agent-contract.md`; README still points at `handoff/`. CONTRACT.md itself says that if it and the code disagree, `pc-contract` wins. Change `pc-contract` lint codes and limits, `CONTRACT.md` and `integration/verify-agent.mjs` together.
+- Contract: `integration/CONTRACT.md` (frozen v1.0) is the source of truth; `invariants.rs::contract_lint_codes_match_docs_and_ui` enforces parity between `pc-contract`, `integration/CONTRACT.md`, and `src/features/settings/lints.ts`. Change `pc-contract`, `CONTRACT.md`, `lints.ts`, and `integration/verify-agent.mjs` together.
+- NSIS installer hooks (`src-tauri/nsis/hooks.nsh`): on full uninstall (`$UpdateMode <> 1`), deletes `ProjectsControl` scheduled task, HKCU AUMID/CLSID keys, and Start-menu shortcut while preserving `%APPDATA%\ProjectsControl`.
 - Ports: dev mock on 8180 (8182 was used for the 30-module budget runs), Vite on 1420/1421. Real modules use the global port registry.
 - Dev and Release have fully separate OS identities and can run side by side:
   - AUMID, CLSID, shortcut, scheduler task (`ProjectsControl` vs `ProjectsControl-dev`) and dirs all differ;

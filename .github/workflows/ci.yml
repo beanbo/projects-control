@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify IPC types are up to date
+        shell: pwsh
+        run: |
+          npm run gen:ipc
+          git diff --exit-code src/bridge/ipc src/bridge/ipc-types.ts
+
+      - name: TypeScript typecheck, unit tests, and production bundle
+        shell: pwsh
+        run: |
+          npm run typecheck
+          npm test
+          npm run build
+
+      - name: Rust clippy (-D warnings)
+        working-directory: src-tauri
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo clippy -p pc-core --features integration --tests -- -D warnings
+
+      - name: Rust unit & invariant tests
+        working-directory: src-tauri
+        run: cargo test --workspace
+
+      - name: Verify agent-node template with verify-agent.mjs --strict
+        shell: pwsh
+        run: |
+          $env:PC_AGENT_PORT = '18917'
+          $tpl = Start-Process -FilePath node -ArgumentList 'integration/templates/agent-node/agent.mjs' -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-WebRequest -Uri 'http://127.0.0.1:18917/status' -TimeoutSec 1 -UseBasicParsing
+                if ($r.StatusCode -eq 200) { $ready = $true; break }
+              } catch { Start-Sleep -Milliseconds 150 }
+            }
+            if (-not $ready) { throw 'agent-node template failed to start on :18917' }
+            node integration/verify-agent.mjs http://127.0.0.1:18917 --strict
+          } finally {
+            if ($tpl -and -not $tpl.HasExited) {
+              Stop-Process -Id $tpl.Id -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Integration tests against mock-agent
+        shell: pwsh
+        run: |
+          $mock = Start-Process -FilePath node -ArgumentList 'tools/mock-agent.mjs' -PassThru -NoNewWindow
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              try {
+                $r = Invoke-WebRequest -Uri 'http://127.0.0.1:8180/print/status' -TimeoutSec 1 -UseBasicParsing
+                if ($r.StatusCode -eq 200) { $ready = $true; break }
+              } catch { Start-Sleep -Milliseconds 200 }
+            }
+            if (-not $ready) { throw 'mock-agent failed to start on :8180' }
+            Push-Location src-tauri
+            try {
+              cargo test -p pc-core --features integration --test mock -- --test-threads=1
+            } finally {
+              Pop-Location
+            }
+          } finally {
+            if ($mock -and -not $mock.HasExited) {
+              Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
+            }
+          }

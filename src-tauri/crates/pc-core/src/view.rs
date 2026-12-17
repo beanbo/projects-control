@@ -74,6 +74,7 @@ view! {
 
 view! {
     /// Состояние секций опроса (sparse: `None` — не опрашивается на этом шаге).
+    #[derive(Default)]
     pub struct TransportSections {
         pub status: Option<SectionState>,
         pub events: Option<SectionState>,
@@ -82,12 +83,6 @@ view! {
         pub actions: Option<SectionState>,
         pub log: Option<SectionState>,
         pub jobs: Option<SectionState>,
-    }
-}
-
-impl Default for TransportSections {
-    fn default() -> Self {
-        TransportSections { status: None, events: None, data: None, vars: None, actions: None, log: None, jobs: None }
     }
 }
 
@@ -172,6 +167,8 @@ view! {
         pub contract_lints: Vec<LintCount>,
         pub compat: Compat,
         pub needs_token: bool,
+        #[serde(default)]
+        pub token_set: bool,
         pub acl_fixable: bool,
     }
 }
@@ -375,7 +372,19 @@ view! {
 }
 
 view! {
+    /// Состояние режима обслуживания (Игровой режим + окно стабилизации).
+    #[derive(Default)]
+    pub struct MaintenanceView {
+        pub active: bool,
+        #[serde(default)]
+        #[cfg_attr(feature = "ts-export", ts(type = "number | null"))]
+        pub until_ms: Option<u64>,
+    }
+}
+
+view! {
     /// Поток в UI без `seq` (его добавляет `ChannelSink`, ADR-5).
+    #[allow(clippy::large_enum_variant)]
     #[serde(tag = "type")]
     pub enum CoreMessageBody {
         Snapshot {
@@ -385,6 +394,8 @@ view! {
             notices: Vec<Notice>,
             hidden: bool,
             pending_intent: Option<PendingIntent>,
+            #[serde(default)]
+            maintenance: MaintenanceView,
         },
         Batch {
             patches: Vec<ModulePatch>,
@@ -422,6 +433,9 @@ view! {
         },
         VisibilityChanged {
             hidden: bool,
+        },
+        MaintenanceChanged {
+            maintenance: MaintenanceView,
         },
     }
 }

@@ -15,7 +15,7 @@ import { randomUUID } from 'node:crypto';
 
 // ------------------------------------------------------------- настройки
 
-const PORT = 8181;
+const PORT = Number(process.env.PC_AGENT_PORT || 8181);
 // Пусто — заголовок не проверяется. Заполните, если слушаете не только петлю.
 const TOKEN = process.env.PC_AGENT_TOKEN ?? '';
 
@@ -92,9 +92,18 @@ const JOBS = new Map();
 function startAction(actionId) {
   for (const [jid, j] of JOBS) if (j.action === actionId && j.state === 'running') return jid;
   const jid = randomUUID().slice(0, 12);
-  JOBS.set(jid, { action: actionId, state: 'running', output: '' });
+  JOBS.set(jid, { action: actionId, state: 'running', output: '', started: nowIso() });
   runAction(jid, actionId);
   return jid;
+}
+
+/** Список выполняющихся заданий для GET /jobs (перезахват после перезапуска пульта). */
+function listActiveJobs() {
+  const out = [];
+  for (const [jid, j] of JOBS) {
+    if (j.state === 'running') out.push({ job: jid, action: j.action, state: j.state, started: j.started });
+  }
+  return out;
 }
 
 function runAction(jid, actionId) {
@@ -142,8 +151,9 @@ async function tail(name, nbytes = 65536, before = null) {
 
 async function buildStatus() {
   const p = await probeCached();
+  const checkedAt = nowIso();
   return {
-    ts: nowIso(),
+    ts: checkedAt,
     status: p.status,
     status_text: p.text,      // до трёх слов, без техники
     status_detail: p.detail,  // техническая причина одной строкой
@@ -153,8 +163,20 @@ async function buildStatus() {
     last_restart: null,
     restart_hint: 'перезапуск занимает около 20 с, в это время проект недоступен',
     health_24h: health.value(),
-    // ПРАВИТЬ: реальные процессы и проверки проекта.
-    procs: [{ name: 'агент', detail: 'отвечает', state: 'жив', level: 'ok' }],
+    // ПРАВИТЬ: реальные процессы и проверки проекта (id + checked_at + fresh_for_sec позволяют
+    // выбирать проверку в Настройках уведомлений и видеть устаревание замера).
+    procs: [
+      {
+        id: 'agent_alive',
+        name: 'агент',
+        detail: 'отвечает',
+        state: 'жив',
+        level: 'ok',
+        checked_at: checkedAt,
+        fresh_for_sec: Math.round(CHECK_EVERY_MS / 1000) * 3,
+        next_step: 'Проверьте журнал агента и статус процесса',
+      },
+    ],
   };
 }
 
@@ -196,7 +218,8 @@ function buildActions() {
   ];
 }
 
-/** ПРАВИТЬ: от трёх до семи счётчиков и одна таблица не длиннее 50 строк. */
+/** ПРАВИТЬ: от трёх до семи счётчиков и одна таблица не длиннее 50 строк.
+ *  Опционально в table можно указать widths (например ['2fr', '100px', '80px']). */
 function buildData() {
   return { counters: [], table: null };
 }
@@ -205,7 +228,11 @@ function buildData() {
 
 const json = (res, code, payload) => {
   const body = Buffer.from(JSON.stringify(payload), 'utf-8');
-  res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length });
+  res.writeHead(code, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'X-PC-Contract': '1',
+    'Content-Length': body.length,
+  });
   res.end(body);
 };
 
@@ -227,6 +254,7 @@ const server = createServer(async (req, res) => {
       if (parts[0] === 'events') return json(res, 200, buildEvents(u.searchParams.get('since')));
       if (parts[0] === 'vars') return json(res, 200, buildVars());
       if (parts[0] === 'actions') return json(res, 200, buildActions());
+      if (parts[0] === 'jobs') return json(res, 200, listActiveJobs());
       if (parts[0] === 'data') return json(res, 200, buildData());
       if (parts[0] === 'log') {
         const t = await tail(

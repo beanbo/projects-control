@@ -32,6 +32,70 @@ pub async fn agent_token_set(state: State<'_, AppState>, module_id: String, toke
     Ok(state.core.handle.clone().agent_token_set(ModuleId::new(module_id), token).await?)
 }
 
+#[tauri::command]
+pub async fn agent_token_delete(state: State<'_, AppState>, module_id: String) -> R<()> {
+    Ok(state.core.handle.clone().agent_token_delete(ModuleId::new(module_id)).await?)
+}
+
+/// Открыть папку логов приложения в проводнике Windows.
+#[tauri::command]
+pub async fn open_logs_dir() -> R<()> {
+    let dir = profile::identity().log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    std::process::Command::new("explorer.exe")
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| CommandError { code: "os".into(), text: format!("не удалось открыть папку логов: {e}") })
+}
+
+/// Санитизированная диагностическая сводка пульта (без токенов, секретов и значений переменных).
+#[tauri::command]
+pub async fn diagnostics_summary(app: tauri::AppHandle, state: State<'_, AppState>) -> R<String> {
+    let id = profile::identity();
+    let ver = env!("CARGO_PKG_VERSION");
+    let prof = if id.is_dev() { "dev" } else { "release" };
+    let autostart = crate::os::autostart::query(id).ok().flatten().map(|i| i.enabled).unwrap_or(false);
+    let game = crate::os::game_mode::status(&app)
+        .map(|(p, m)| format!("{p:?} ({m:?})"))
+        .unwrap_or_else(|| "недоступен".into());
+    let modules = state.core.store.snapshot();
+    let mut lines = vec![
+        format!("Projects control v{ver} ({prof})"),
+        format!("Каталог состояния: {}", id.state_dir().display()),
+        format!("Каталог логов: {}", id.log_dir().display()),
+        format!("Автозапуск: {}", if autostart { "вкл" } else { "выкл" }),
+        format!("Игровой режим: {game}"),
+        format!("Модулей: {}", modules.len()),
+        String::new(),
+    ];
+    let mut sorted = modules;
+    sorted.sort_by(|a, b| a.id.as_str().cmp(b.id.as_str()));
+    for m in sorted {
+        let st = m.status.as_ref().map(|s| s.status.as_str()).unwrap_or("none");
+        let lat = m.transport.latency_ms.map(|ms| format!("{ms} мс")).unwrap_or_else(|| "—".into());
+        let lint_total: u32 = m.transport.lints.iter().chain(m.manifest.lints.iter()).map(|l| l.count).sum();
+        let err_tail = m
+            .transport
+            .last_error
+            .as_deref()
+            .map(|e| format!(" · ошибка: {e}"))
+            .unwrap_or_default();
+        lines.push(format!(
+            "- {} [{}] · статус={} · транспорт={:?} · задержка={} · замеч.={} · рестартов_актора={}{}",
+            m.id.as_str(),
+            m.transport.kind,
+            st,
+            m.transport.state,
+            lat,
+            lint_total,
+            m.transport.restarts,
+            err_tail,
+        ));
+    }
+    Ok(lines.join("\n"))
+}
+
 /// Источник правды автозапуска — планировщик (§3.13).
 #[tauri::command]
 pub async fn autostart_query() -> R<bool> {
@@ -91,9 +155,4 @@ pub async fn toast_example(state: State<'_, AppState>) -> R<()> {
         code: "os".into(),
         text: "Windows не показал уведомление: Параметры → Уведомления → Projects control".into(),
     })
-}
-
-#[tauri::command]
-pub async fn agent_dir_fix_acl(_state: State<'_, AppState>, _module_id: String) -> R<()> {
-    Err(CommandError { code: "unsupported".into(), text: "файловый транспорт будет добавлен отдельно".into() })
 }
